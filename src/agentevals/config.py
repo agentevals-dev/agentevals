@@ -27,6 +27,7 @@ UNSUPPORTED_BUILTIN_METRICS = {
 RUBRIC_METRIC_TYPES = {
     "rubric_based_final_response_quality_v1": "FINAL_RESPONSE_QUALITY",
     "rubric_based_tool_use_quality_v1": "TOOL_USE_QUALITY",
+    "rubric_based_multi_turn_trajectory_quality_v1": "TRAJECTORY_QUALITY",
 }
 
 # Metrics that report a value to track and never pass or fail, so they take no threshold. ADK
