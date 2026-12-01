@@ -176,21 +176,17 @@ The version comes from the git tag (hatch-vcs), so there is nothing to bump in `
 
 The workflow publishes the bundled wheel and sdist to PyPI as `agentevals-cli`, pushes the container image and the Helm chart to GHCR, and tags the same commit `gen/go/vX.Y.Z`, the version Go clients get with `go get github.com/agentevals-dev/agentevals/gen/go@vX.Y.Z`.
 
-The workflow (`.github/workflows/release.yml`) runs `make release`, which builds the wheel twice (once without UI, once with embedded UI) into separate subdirectories:
+The workflow (`.github/workflows/release.yml`) also runs `make release`, which builds the wheel twice into separate subdirectories and attaches both to the GitHub Release. The variants differ by a local version label:
 
 ```
-dist/core/agentevals-<version>-py3-none-any.whl    # CLI + REST API
-dist/bundle/agentevals-<version>-py3-none-any.whl  # CLI + REST API + streaming + embedded UI
+dist/core/agentevals_cli-<version>+core-py3-none-any.whl      # everything except the UI
+dist/bundle/agentevals_cli-<version>+bundle-py3-none-any.whl  # same as the PyPI wheel, with the embedded UI
 ```
 
-Both wheels use the same standard filename (valid per PEP 427). They are attached as separate release assets to the GitHub Release. Users download the appropriate wheel:
+Install one directly, with the `[live]` extra for the MCP server if needed:
 
 ```bash
-pip install agentevals-<version>-py3-none-any.whl
+pip install "./agentevals_cli-<version>+core-py3-none-any.whl[live]"
 ```
 
-To also use the MCP server (`agentevals mcp`), install with the `[live]` extra:
-
-```bash
-pip install "agentevals-<version>-py3-none-any.whl[live]"
-```
+A local label still satisfies a plain pin: `agentevals-cli==<version>` matches `<version>+core`.

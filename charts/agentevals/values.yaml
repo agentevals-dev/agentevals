@@ -123,9 +123,9 @@ securityContext:
 # Ephemeral Volume
 # ==============================================================================
 
-# -- Writable scratch space at /tmp (trace uploads, MCP temp files, streaming
-# JSONL). HOME is set to /tmp/agentevals-home so Path.home()/.cache stays
-# writable. When disabled the chart sets readOnlyRootFilesystem to false.
+# -- Writable scratch space at /tmp (trace uploads, session exports). HOME is
+# set to /tmp/agentevals-home so Path.home()/.cache (evaluator and venv caches)
+# stays writable. When disabled the chart sets readOnlyRootFilesystem to false.
 ephemeralVolume:
   # -- Enable emptyDir mount at /tmp
   enabled: true

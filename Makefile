@@ -47,23 +47,20 @@ build-bundle: build-ui
 	uv build
 	rm -rf src/agentevals/_static
 
-CORE_WHEEL_NAME := agentevals-$(VERSION)-core-py3-none-any.whl
-BUNDLE_WHEEL_NAME := agentevals-$(VERSION)-bundle-py3-none-any.whl
+# The two variants differ by a PEP 440 local version label, so both wheels have valid,
+# distinct filenames. A dev VERSION already carries a local label (+g<sha>), which is replaced.
+RELEASE_BASE_VERSION := $(firstword $(subst +, ,$(VERSION)))
 
 release: clean build-ui
+	@test -n "$(VERSION)" || { echo "ERROR: VERSION is empty. Install uv so hatch-vcs can resolve it."; exit 1; }
 	mkdir -p dist/core dist/bundle
-	uv build
-	mv $(WHEEL) dist/core/$(CORE_WHEEL_NAME)
-	mv dist/*.tar.gz dist/core/
+	SETUPTOOLS_SCM_PRETEND_VERSION=$(RELEASE_BASE_VERSION)+core uv build --out-dir dist/core
 	rm -rf src/agentevals/_static
 	cp -r ui/dist src/agentevals/_static
-	uv build
-	mv $(WHEEL) dist/bundle/$(BUNDLE_WHEEL_NAME)
-	mv dist/*.tar.gz dist/bundle/
+	SETUPTOOLS_SCM_PRETEND_VERSION=$(RELEASE_BASE_VERSION)+bundle uv build --out-dir dist/bundle
 	rm -rf src/agentevals/_static
 	@echo "Built:"
-	@echo "  core:   dist/core/$(CORE_WHEEL_NAME)"
-	@echo "  bundle: dist/bundle/$(BUNDLE_WHEEL_NAME)"
+	@ls dist/core/*.whl dist/bundle/*.whl
 
 dev-backend:
 	uv run agentevals serve --dev
