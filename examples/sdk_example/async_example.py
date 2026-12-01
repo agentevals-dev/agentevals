@@ -1,7 +1,7 @@
 """Async context manager for ADK and other async agents.
 
-Use session_async() when your agent code is async. This avoids the
-background thread used by the sync context manager.
+Use session_async() when your agent code is async. It opens and flushes
+the session in a worker thread, so the event loop is not blocked.
 
 Prerequisites:
     1. Start agentevals dev server:

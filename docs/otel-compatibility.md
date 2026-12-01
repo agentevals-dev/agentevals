@@ -26,7 +26,7 @@ Message content is optional. Without it you still get tools, tokens, errors and 
 | `opentelemetry-instrumentation-openai-v2` (LangChain, plain OpenAI) | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`, and export logs too: content arrives as log events. |
 | Strands | `OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental`. |
 | OpenAI Agents SDK | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_and_event` and `OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental`. Tool spans carry no call id, so tools match by name. |
-| kagent (OpenLLMetry `gen_ai.prompt.N.*` attributes) | Nothing. These are read as a legacy fallback. |
+| Producers on OpenLLMetry `gen_ai.prompt.N.*` attributes (for example kagent before v1) | Nothing. These are read as a legacy fallback. |
 
 Working setups for each are in [examples/zero-code-examples](../examples/zero-code-examples/).
 

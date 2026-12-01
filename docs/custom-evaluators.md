@@ -61,7 +61,7 @@ if __name__ == "__main__":
 
 The `@evaluator` decorator marks your function as an evaluator. Call `.run()` to execute it as a stdin/stdout script. Your function receives an `EvalInput` and returns an `EvalResult`. The decorated function can still be called directly in tests.
 
-### 3. Add it to your eval config
+### 4. Add it to your eval config
 
 ```yaml
 # eval_config.yaml
@@ -77,7 +77,7 @@ evaluators:
       min_length: 20
 ```
 
-### 4. Run
+### 5. Run
 
 ```bash
 agentevals run traces/my_trace.json \
@@ -104,6 +104,8 @@ Each evaluator entry in the `evaluators` list uses the following fields. The `ty
 
 Each of these metrics requires an applicable rubric for each evaluated invocation, from the config, the matched eval case or that invocation. Its result carries `details.per_invocation[].rubric_scores` and `details.overall_rubric_scores`, one entry per rubric id with its score and the judge's rationale. Untyped case/invocation rubrics are listed in `details.warnings`; other types are ignored as in ADK, so response and tool-use properties can share one eval set. Config rubrics are not filtered by type. Invalid or empty effective rubric sets report an error before any judge call. Scores, aggregation and explanations follow ADK.
 
+The informational metrics `tool_call_count_v1`, `inference_call_count_v1`, `token_usage_v1` and `invocation_duration_v1` report a value and never pass or fail, so they reject `threshold`.
+
 ### `type: code` (local scripts)
 
 | Field | Required | Default | Description |
@@ -114,6 +116,10 @@ Each of these metrics requires an applicable rubric for each evaluated invocatio
 | `threshold` | no | `0.5` | Score at or above this value means PASSED |
 | `timeout` | no | `30` | Subprocess timeout in seconds |
 | `config` | no | `{}` | Arbitrary key-value pairs passed to the evaluator |
+
+### Python dependencies
+
+If a `.py` evaluator has a `requirements.txt` next to it, agentevals installs those packages and the evaluator SDK into a venv cached under `~/.cache/agentevals/venvs/` and runs the evaluator with it. The venv is rebuilt when `requirements.txt` changes.
 
 ## Protocol
 
@@ -166,13 +172,14 @@ Each invocation contains:
 | `user_content` | string | What the user said |
 | `final_response` | string or null | The agent's final response |
 | `intermediate_steps` | object | Steps between user input and final response |
+| `performance_metrics` | object or null | Latency and token usage of the whole conversation (the same on every invocation), when available |
 
 The `intermediate_steps` object contains:
 
 | Field | Type | Description |
 |---|---|---|
 | `tool_calls` | array | Tools the agent called: `name`, `args`, and `id` when the producer recorded one (1.1) |
-| `tool_responses` | array | Tool results: `name`, `output` (the result as JSON text), `response` (the same result as a JSON value, 1.1) and `id` of the call it answers (1.1) |
+| `tool_responses` | array | Tool results: `name`, `output` (the result as JSON text), `response` (the same result as a JSON value, 1.1), `id` of the call it answers (1.1), and `status`, which is `"error"` when the tool failed |
 
 Tool results used to arrive in `output` as Python text in 1.0. Read `response` for structured access.
 
@@ -191,7 +198,7 @@ Tool results used to arrive in `output` as Python text in 1.0. Read `response` f
 |---|---|---|
 | `score` | yes | Overall score between 0.0 and 1.0 |
 | `status` | no | `"PASSED"`, `"FAILED"`, or `"NOT_EVALUATED"`. If omitted, derived from score vs threshold. |
-| `per_invocation_scores` | no | Per-turn scores (same order as input invocations) |
+| `per_invocation_scores` | no | Per-turn scores (same order as input invocations). Use `null` for a turn you did not score; it is reported as `NOT_EVALUATED` |
 | `details` | no | Arbitrary metadata for debugging |
 
 ### Protocol Versioning
@@ -201,12 +208,12 @@ The `protocol_version` field uses `"MAJOR.MINOR"` format (currently `"1.1"`). Th
 * **Additive only.** New fields may be added; existing fields are never removed or renamed within a major version.
 * **Defaults required.** Every new field has a default, and older SDKs ignore unknown fields, so an evaluator built against 1.0 keeps working with a 1.1 CLI.
 * **Minor bumps** add optional fields. Nothing to do for evaluator authors.
-* **Major bumps** are breaking. The SDK's `@evaluator` decorator warns when it sees a major version it does not know.
+* **Major bumps** are breaking. Check `protocol_version` if your evaluator depends on a major version.
 
 The CLI and SDK are **independent packages**. Install them at whatever versions you need:
 
 ```bash
-pip install agentevals                 # CLI, speaks protocol 1.1
+pip install agentevals-cli             # CLI, speaks protocol 1.1
 pip install agentevals-evaluator-sdk   # SDK, works with 1.0 and 1.1
 ```
 
@@ -297,7 +304,11 @@ evaluators:
 | `config` | no | `{}` | Arbitrary key-value pairs passed to the evaluator |
 | `executor` | no | `local` | Execution environment (`local` or `docker` in the future) |
 
-Remote evaluators are cached in `~/.cache/agentevals/evaluators/`. To force a re-download, delete the cached file.
+`ref` must be a relative path made of plain name segments (letters, digits, `_`, `-` and dots between name parts) that ends in a supported extension (`.py`, `.js`, `.ts`).
+
+When `agentevals serve` receives an eval config through its API, a remote `ref` must also be listed in the source's index, the list `agentevals evaluator list` shows. The CLI accepts any ref the source can fetch.
+
+Remote evaluators are cached in `~/.cache/agentevals/evaluators/`. To force a re-download, delete the cached file. A `requirements.txt` next to the evaluator in the source is fetched too and installed as described in [Python dependencies](#python-dependencies). For remote evaluators it may only list packages from the package index, optionally with `--hash`; installer options, URLs and local paths are rejected.
 
 ### Configuring the GitHub source
 
@@ -306,6 +317,7 @@ By default, evaluators are fetched from the official community repository. Overr
 ```bash
 export AGENTEVALS_EVALUATOR_REPO="your-org/your-evaluators-repo"
 export AGENTEVALS_EVALUATOR_BRANCH="main"
+export AGENTEVALS_GITHUB_TOKEN="..."   # optional, for a private repository or a higher rate limit; GITHUB_TOKEN also works
 ```
 
 ## Contributing Evaluators to the Community
@@ -327,46 +339,43 @@ The community repo uses per-evaluator manifests. A CI workflow compiles all `eva
 Custom evaluators use a layered architecture designed for extensibility.
 
 ```
-┌──────────────────────────┐
-│  Eval Config (YAML)      │
-│  type: code | remote     │
-└──────────┬───────────────┘
-           │
-           ▼
-┌──────────────────────────┐
-│  EvaluatorResolver       │
-│  remote → local          │
-│  (passthrough: code)     │
-└──────────┬───────────────┘
-           │
-           ▼
-┌──────────────────────────┐
-│  evaluate_custom_evaluator│
-│  turns ↔ EvalInput       │
-│  EvalResult → metric     │
-└──────────┬───────────────┘
-           │
-           ▼
-┌──────────────────────────┐
-│  EvaluatorBackend (ABC)  │
-│  "local"  → Subprocess   │
-│  "docker" → (future)     │
-└──────────┬───────────────┘
-           │
-           ▼
-┌──────────────────────────┐
-│  Runtime registry        │
-│  PythonRuntime (.py)     │
-│  NodeRuntime (.js, .ts)  │
-└──────────────────────────┘
+┌─────────────────────────────────┐
+│  Eval Config (YAML)             │
+│  type: builtin | code | remote  │
+└────────────────┬────────────────┘
+                 │
+                 ▼
+┌─────────────────────────────────┐
+│  evaluate_custom_evaluator      │
+│  builtin → ADK, no subprocess   │
+│  remote  → EvaluatorResolver    │
+│  turns ↔ EvalInput              │
+│  EvalResult → metric            │
+└────────────────┬────────────────┘
+                 │
+                 ▼
+┌─────────────────────────────────┐
+│  EvaluatorBackend               │
+│  .py with requirements.txt      │
+│    → Subprocess, cached venv    │
+│  otherwise executor "local"     │
+│    → Subprocess                 │
+└────────────────┬────────────────┘
+                 │
+                 ▼
+┌─────────────────────────────────┐
+│  Runtime registry               │
+│  PythonRuntime (.py)            │
+│  NodeRuntime (.js, .ts)         │
+└─────────────────────────────────┘
 ```
 
 - **`EvaluatorSource`** is the registry abstraction. Implementations (`BuiltinEvaluatorSource`, `GitHubEvaluatorSource`) list and fetch evaluators from different registries.
-- **`EvaluatorResolver`** downloads remote evaluators and converts `RemoteEvaluatorDef` to `CodeEvaluatorDef` with a local cached path.
-- **`EvaluatorBackend`** is the execution abstraction. The `executor` field in config selects which factory to use (`"local"` → `SubprocessBackend`). New executors (e.g. `DockerBackend`) register via `register_executor()`.
+- **`EvaluatorResolver`** downloads remote evaluators and converts `RemoteEvaluatorDef` to `CodeEvaluatorDef` with a local cached path. `evaluate_custom_evaluator` calls it.
+- **`EvaluatorBackend`** is the execution abstraction. The `executor` field in config selects which factory to use (`"local"` → `SubprocessBackend`). New executors (e.g. `DockerBackend`) register via `register_executor()`. A `.py` evaluator with a `requirements.txt` always runs in `SubprocessBackend` with its cached venv, whatever `executor` says.
 - **`SubprocessBackend`** runs a local file as a child process, piping JSON over stdin/stdout.
 - **`Runtime`** is an internal detail of `SubprocessBackend` that maps file extensions to interpreter commands.
-- **`evaluate_custom_evaluator`** turns the extracted conversation into `EvalInput`, runs the backend and maps `EvalResult` back to a metric result. It does not use ADK.
+- **`evaluate_custom_evaluator`** is the entry point for every evaluator in a config. Built in metrics go to ADK. For code and remote evaluators it turns the extracted conversation into `EvalInput`, runs the backend and maps `EvalResult` back to a metric result, without ADK.
 
 ### Adding a new language runtime
 

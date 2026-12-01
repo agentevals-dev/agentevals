@@ -3,9 +3,8 @@
 Demonstrates zero-code integration: any OTel-instrumented agent streams
 traces and logs to agentevals by pointing the OTLP exporter at the receiver.
 
-The only change vs. the original langchain_agent example is replacing
-AgentEvalsStreamingProcessor/AgentEvalsLogStreamingProcessor with standard
-OTLPSpanExporter and OTLPLogExporter.
+Compared with the langchain_agent example, the AgentEvals SDK session is
+replaced by standard OTLPSpanExporter and OTLPLogExporter.
 
 Prerequisites:
     1. pip install -r requirements.txt

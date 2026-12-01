@@ -80,8 +80,8 @@ The eval set expects a call to `helm_list_releases`, and the trace has one:
 ```
 Trace: 3e289017fe03ffd7c4145316d2eb3d0d
 Invocations: 1
-        Metric                       Score  Status      Per-Invocation  Time
-------  -------------------------  -------  --------  ----------------  ------
+        Metric                       Score  Status      Per-Invocation  Time    Error
+------  -------------------------  -------  --------  ----------------  ------  -------
 [PASS]  tool_trajectory_avg_score        1  PASSED                   1  5ms
 ```
 
@@ -94,7 +94,7 @@ agentevals run samples/k8s.json \
 ```
 
 ```
-[FAIL]  tool_trajectory_avg_score        0  FAILED                   0  1ms
+[FAIL]  tool_trajectory_avg_score        0  FAILED                   0  4ms
   Invocation 1 trajectory mismatch:
     Expected:
       - helm_list_releases({})
@@ -163,7 +163,7 @@ evaluators:
     type: builtin
   - name: my_evaluator
     type: code
-    path: ./evaluators/my_evaluator.py
+    path: ./my_evaluator/my_evaluator.py
     threshold: 0.7
 ```
 
@@ -184,7 +184,7 @@ Rubrics can also come from a matched eval case or its invocations; see [Rubrics]
 
 ## Run it
 
-**CLI.** `agentevals run --help` lists everything: multiple traces, `--group-by trace|conversation`, `--trajectory-match-type`, judge model selection and eval config files. `agentevals evaluator list` shows built in and community evaluators.
+**CLI.** `agentevals run --help` lists everything: multiple traces, `--group-by auto|trace|conversation`, `--trajectory-match-type`, judge model selection and eval config files. `agentevals evaluator list` shows built in and community evaluators.
 
 **Web UI.** `agentevals serve` on `http://localhost:8001`. Upload traces and eval sets, pick evaluators, inspect span trees, watch live sessions. API docs at `/docs`.
 
@@ -195,7 +195,7 @@ Rubrics can also come from a matched eval case or its invocations; see [Rubrics]
 **Docker.**
 
 ```bash
-docker build -t agentevals .
+docker build --build-arg VERSION=0.0.0 -t agentevals .  # any version string; the build has no git history
 docker run -p 8001:8001 -p 8002:8002 -p 4317:4317 -p 4318:4318 agentevals
 ```
 

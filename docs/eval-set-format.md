@@ -260,7 +260,7 @@ captured agents require explicit event authors because flattening loses ownershi
 
 ## Which Evaluators Use Eval Sets
 
-Not all evaluators require an eval set. Use `agentevals evaluator list --source builtin` to see which built-in evaluators do:
+Not all evaluators require an eval set. `agentevals evaluator config <name>` notes when a built-in metric does:
 
 | Metric | Needs Eval Set | What It Reads |
 |---|---|---|
@@ -268,8 +268,8 @@ Not all evaluators require an eval set. Use `agentevals evaluator list --source 
 | `response_match_score` | yes | `final_response` (ROUGE-1 text similarity) |
 | `final_response_match_v2` | yes | `final_response` (LLM judge comparison) |
 | `response_evaluation_score` | yes | `final_response` (Vertex AI semantic eval) |
-| `hallucinations_v1` | no | N/A |
-| `safety_v1` | no | N/A |
+| `rubric_based_*` | no | Case and invocation `rubrics` when a case matches, see [Rubrics](#rubrics) |
+| All other built-in metrics | no | N/A |
 
 ## How traces are matched to cases
 
@@ -295,7 +295,7 @@ Turns are compared in order. Extra or missing turns are reported as `unexpected_
 
 Use `conversation` when each turn of a multi turn conversation is its own trace.
 
-In every mode, a trace that resumes a paused turn of another trace (a span link between their `invoke_agent` spans, see [Sending telemetry](otel-compatibility.md#what-agentevals-needs)) is evaluated with that trace.
+In every mode, a trace that resumes a paused turn of another trace (a span link between their `invoke_agent` spans, see [Sending telemetry](otel-compatibility.md#producer-setup)) is evaluated with that trace.
 
 ## Usage
 
