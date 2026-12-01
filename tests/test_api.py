@@ -460,7 +460,8 @@ class TestMetricsEndpoint:
         metrics = {metric["name"]: metric for metric in body["data"]}
         assert metrics["rubric_based_final_response_quality_v1"]["working"] is True
         assert metrics["rubric_based_tool_use_quality_v1"]["working"] is True
-        assert metrics["rubric_based_multi_turn_trajectory_quality_v1"]["working"] is False
+        assert metrics["rubric_based_multi_turn_trajectory_quality_v1"]["working"] is True
+        assert metrics["rubric_based_multi_turn_trajectory_quality_v1"]["requiresLLM"] is True
 
     def test_metrics_all_camel(self):
         body = self.client.get("/api/metrics").json()

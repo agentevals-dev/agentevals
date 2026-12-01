@@ -479,6 +479,16 @@ export const AVAILABLE_METRICS: MetricMetadata[] = [
     requiresRubrics: false,
     working: true,
     description: 'Evaluates function calls made during a multi-turn conversation (Vertex AI)'
+  },
+  {
+    name: 'rubric_based_multi_turn_trajectory_quality_v1',
+    category: 'multi-turn',
+    requiresEvalSet: false,
+    requiresLLM: true,
+    requiresGCP: false,
+    requiresRubrics: true,
+    working: true,
+    description: 'Rubric-based assessment of the whole conversation, judged once on the last turn (requires rubrics config)'
   }
 ];
 

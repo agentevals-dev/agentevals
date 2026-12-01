@@ -46,8 +46,13 @@ METRICS_NEEDING_LLM = {
     "rubric_based_final_response_quality_v1",
     "hallucinations_v1",
     "rubric_based_tool_use_quality_v1",
+    "rubric_based_multi_turn_trajectory_quality_v1",
     "per_turn_user_simulator_quality_v1",
 }
+
+# ADK judges these once on the last invocation with the whole conversation as context, using only
+# that invocation's rubrics, and reports the earlier invocations as NOT_EVALUATED.
+CONVERSATION_RUBRIC_METRICS = frozenset({"rubric_based_multi_turn_trajectory_quality_v1"})
 
 METRICS_NEEDING_GCP = {
     "response_evaluation_score",
@@ -256,6 +261,12 @@ def to_rubric_objects(rubrics: list[str | Rubric] | None) -> list[Rubric]:
     ]
 
 
+def first_judged_invocation(metric_name: str, actual_invocations: list[Invocation]) -> int:
+    if metric_name in CONVERSATION_RUBRIC_METRICS:
+        return max(len(actual_invocations) - 1, 0)
+    return 0
+
+
 def attach_case_rubrics(
     metric_name: str,
     actual_invocations: list[Invocation],
@@ -269,6 +280,7 @@ def attach_case_rubrics(
     properties by id and source instead of silently defaulting their type.
     """
     metric_type = RUBRIC_METRIC_TYPES.get(metric_name)
+    first_judged = first_judged_invocation(metric_name, actual_invocations)
     attached = []
     warnings = []
     for index, actual in enumerate(actual_invocations):
@@ -286,8 +298,15 @@ def attach_case_rubrics(
                         f"{source} rubric '{rubric.rubric_id}' ignored: type {rubric.type!r}; "
                         f"metric requires {metric_type!r}"
                     )
-                    if warning not in warnings:
-                        warnings.append(warning)
+                elif index < first_judged and rubric.type == metric_type and source != "eval case":
+                    warning = (
+                        f"{source} rubric '{rubric.rubric_id}' ignored: metric judges the conversation once, "
+                        "with the rubrics of its last invocation"
+                    )
+                else:
+                    continue
+                if warning not in warnings:
+                    warnings.append(warning)
         effective = [*(criterion_rubrics or []), *(r for r in combined if r.type == metric_type)]
         ids = [r.rubric_id for r in effective]
         if len(ids) != len(set(ids)):
@@ -559,10 +578,13 @@ async def evaluate_builtin_metric(
             )
         except ValueError as exc:
             return MetricResult(metric_name=metric_name, error=str(exc), error_type="ValueError")
+        first_judged = first_judged_invocation(metric_name, actual_invocations)
         missing = [
             index
             for index, inv in enumerate(actual_invocations)
-            if not rubric_objects and not any(r.type == RUBRIC_METRIC_TYPES[metric_name] for r in inv.rubrics or [])
+            if index >= first_judged
+            and not rubric_objects
+            and not any(r.type == RUBRIC_METRIC_TYPES[metric_name] for r in inv.rubrics or [])
         ]
         if missing or not actual_invocations:
             return MetricResult(

@@ -7,12 +7,16 @@ from __future__ import annotations
 import asyncio
 import json
 import textwrap
+from collections.abc import AsyncGenerator
 
 import pytest
 from google.adk.evaluation.eval_case import EvalCase, Invocation
 from google.adk.evaluation.eval_rubrics import Rubric, RubricContent, RubricScore
 from google.adk.evaluation.eval_set import EvalSet
 from google.adk.evaluation.evaluator import EvalStatus, EvaluationResult, PerInvocationResult
+from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
 from google.genai import types as genai_types
 
 from agentevals import builtin_metrics
@@ -404,6 +408,109 @@ class TestPublicPath:
             (r["rubric_id"], r["score"], r["rationale"]) for r in details["per_invocation"][0]["rubric_scores"]
         ] == [(key, score, "observed synthetic evidence") for key in ("cfg", "case", "turn")]
         assert "eval case rubric 'ignored' ignored" in details["warnings"][0]
+
+
+CONVERSATION_METRIC = "rubric_based_multi_turn_trajectory_quality_v1"
+
+
+class _EchoJudge(BaseLlm):
+    """Records each prompt and answers yes to every property it was shown."""
+
+    prompts: list[str] = []
+
+    async def generate_content_async(
+        self, llm_request: LlmRequest, stream: bool = False
+    ) -> AsyncGenerator[LlmResponse, None]:
+        prompt = llm_request.contents[0].parts[0].text
+        self.prompts.append(prompt)
+        text = "\n\n".join(
+            f"ID: {rubric_id}\nProperty: p\nRationale: r\nVerdict: yes" for rubric_id in _judged_ids(prompt)
+        )
+        yield LlmResponse(content=genai_types.Content(role="model", parts=[genai_types.Part(text=text)]))
+
+
+def _judged_ids(prompt: str) -> list[str]:
+    properties = prompt.rsplit("<properties>", 1)[1].split("</properties>", 1)[0]
+    return [rubric["id"] for rubric in json.loads(properties)]
+
+
+def _run_with_echo_judge(monkeypatch, expected, case_rubrics=None):
+    judge = _EchoJudge(model="echo-judge", prompts=[])
+    get_evaluator = builtin_metrics.get_evaluator
+
+    def with_echo_judge(metric):
+        evaluator = get_evaluator(metric)
+        evaluator._judge_model = judge
+        return evaluator
+
+    monkeypatch.setattr(builtin_metrics, "get_evaluator", with_echo_judge)
+    actual = [_invocation(inv.invocation_id) for inv in expected]
+    result = asyncio.run(
+        evaluate_builtin_metric(CONVERSATION_METRIC, actual, expected, None, 0.5, case_rubrics=case_rubrics)
+    )
+    return result, judge.prompts
+
+
+class TestConversationRubrics:
+    def test_config_accepts_rubrics(self):
+        metric = BuiltinMetricDef.model_validate(
+            {"name": CONVERSATION_METRIC, "type": "builtin", "rubrics": ["Remembers the user's name."]}
+        )
+        assert [r.id for r in metric.rubrics] == ["rubric_0"]
+
+    def test_only_the_last_turn_needs_a_rubric_and_the_judge_sees_every_turn(self, monkeypatch):
+        expected = [_invocation("first"), _invocation("second", [_rubric("final", rubric_type="TRAJECTORY_QUALITY")])]
+
+        result, prompts = _run_with_echo_judge(monkeypatch, expected)
+
+        assert result.error is None
+        assert result.per_invocation_statuses == ["NOT_EVALUATED", "PASSED"]
+        assert result.per_invocation_scores == [None, 1.0]
+        assert prompts
+        for prompt in prompts:
+            assert "USER TURN 1: first" in prompt and "USER TURN 2: second" in prompt
+            assert _judged_ids(prompt) == ["final"]
+
+    def test_earlier_turn_rubrics_are_reported_and_never_judged(self, monkeypatch):
+        expected = [
+            _invocation("first", [_rubric("early", rubric_type="TRAJECTORY_QUALITY")]),
+            _invocation("second", [_rubric("final", rubric_type="TRAJECTORY_QUALITY")]),
+        ]
+
+        result, prompts = _run_with_echo_judge(
+            monkeypatch, expected, case_rubrics=[_rubric("case", rubric_type="TRAJECTORY_QUALITY")]
+        )
+
+        assert result.error is None
+        assert result.details["warnings"] == [
+            "expected invocation 0 rubric 'early' ignored: metric judges the conversation once, "
+            "with the rubrics of its last invocation"
+        ]
+        assert prompts
+        assert all(sorted(_judged_ids(prompt)) == ["case", "final"] for prompt in prompts)
+
+    def test_a_last_turn_without_a_rubric_is_an_error_before_any_judge_call(self, monkeypatch):
+        monkeypatch.setattr(builtin_metrics, "get_evaluator", lambda *args: pytest.fail("Judge call"))
+        result = asyncio.run(
+            evaluate_builtin_metric(
+                CONVERSATION_METRIC,
+                [_invocation("first"), _invocation("second")],
+                [_invocation("first", [_rubric("early", rubric_type="TRAJECTORY_QUALITY")]), _invocation("second")],
+                "gemini-2.5-flash",
+                0.5,
+            )
+        )
+        assert result.score is None and "invocations [1]" in result.error
+
+    def test_a_duplicate_id_on_an_earlier_turn_is_an_error_as_in_adk(self):
+        expected = [_invocation("first", [_rubric("dup", rubric_type="TRAJECTORY_QUALITY")]), _invocation("second")]
+        with pytest.raises(ValueError, match="distinct"):
+            attach_case_rubrics(
+                CONVERSATION_METRIC,
+                [_invocation("first"), _invocation("second")],
+                expected,
+                [_rubric("dup", rubric_type="TRAJECTORY_QUALITY")],
+            )
 
 
 class TestDetails:
