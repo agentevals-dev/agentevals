@@ -660,7 +660,7 @@ def _api_grpc_auth(mode: str, audience: str, allowed: frozenset[str], *, api_grp
 @click.option(
     "--dev",
     is_flag=True,
-    help="Enable dev mode for live streaming (prints the receiver endpoints).",
+    help="Log at INFO level and print the receiver endpoints and web UI address.",
 )
 @click.option(
     "--host",
@@ -740,15 +740,9 @@ def _api_grpc_auth(mode: str, audience: str, allowed: frozenset[str], *, api_grp
     help="If set, expose the MCP interface over Streamable HTTP on this port (requires [live] extras).",
 )
 @click.option(
-    "--eval-sets",
-    type=click.Path(exists=True),
-    default=None,
-    help="Directory containing eval set JSON files to pre-load.",
-)
-@click.option(
     "--headless",
     is_flag=True,
-    help="Run in headless mode (no browser launch).",
+    help="Do not serve the bundled web UI.",
 )
 @click.option(
     "--emit-otel",
@@ -777,15 +771,11 @@ def serve(
     api_grpc_auth_audience: str,
     api_grpc_auth_allowed_service_accounts: frozenset[str],
     mcp_port: int | None,
-    eval_sets: str | None,
     headless: bool,
     emit_otel: bool,
     verbose: int,
 ) -> None:
-    """Start the agentevals API server.
-
-    Use --dev to enable live streaming mode for agent development.
-    """
+    """Start the agentevals server: web UI, REST and gRPC APIs, and the OTLP receivers for live sessions."""
     from pathlib import Path
 
     if api_grpc_only and not api_grpc_port:
@@ -830,7 +820,7 @@ def serve(
         try:
             from . import mcp_server as _mcp_server_check  # noqa: F401
         except ImportError:
-            click.echo('MCP HTTP requires the live extras: pip install "agentevals[live]"', err=True)
+            click.echo('MCP HTTP requires the live extras: pip install "agentevals-cli[live]"', err=True)
             raise SystemExit(1) from None
 
     side_host = LOOPBACK_HOST if api_grpc_only else host
@@ -852,10 +842,10 @@ def serve(
     if mcp_port is not None:
         click.echo(f"  MCP:       http://{side_host}:{mcp_port}/mcp")
     if dev:
-        click.echo("  Web UI:    http://localhost:5173")
-        if eval_sets:
-            click.echo()
-            click.echo(f"  Eval sets: {eval_sets}")
+        if has_ui and not headless:
+            click.echo(f"  Web UI:    http://{side_host}:{port}")
+        else:
+            click.echo("  Web UI:    http://localhost:5173  (npm run dev in ui/)")
         click.echo()
         click.echo("Waiting for agent connections...")
     click.echo()
@@ -1031,7 +1021,7 @@ def mcp_command(server_url: str | None) -> None:
     try:
         from .mcp_server import create_server
     except ImportError:
-        click.echo('MCP requires the live extras: pip install "agentevals[live]"', err=True)
+        click.echo('MCP requires the live extras: pip install "agentevals-cli[live]"', err=True)
         sys.exit(1)
 
     create_server(server_url=server_url).run("stdio")
