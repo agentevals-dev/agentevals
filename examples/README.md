@@ -17,7 +17,7 @@ python your_agent.py
 For OTLP/gRPC exporters, use:
 
 ```bash
-export OTEL_EXPORTER_OTLP_ENDPOINT=localhost:4317
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 export OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 ```
 
@@ -29,6 +29,7 @@ agentevals accepts OTLP/HTTP on port 4318 (`http/protobuf` and `http/json`) and 
 | [zero-code-examples/ollama/](./zero-code-examples/ollama/) | LangChain | Ollama |
 | [zero-code-examples/strands/](./zero-code-examples/strands/) | Strands | OpenAI |
 | [zero-code-examples/adk/](./zero-code-examples/adk/) | Google ADK | Gemini |
+| [zero-code-examples/openai-agents/](./zero-code-examples/openai-agents/) | OpenAI Agents SDK | OpenAI |
 | [zero-code-examples/pydantic-ai/](./zero-code-examples/pydantic-ai/) | Pydantic AI | OpenAI |
 
 This approach works with any framework that has OTel instrumentation: LangChain, Strands, Google ADK, etc. If your framework already emits OTel spans, you only need to add `OTLPSpanExporter` (and `OTLPLogExporter` if it uses GenAI log-based content delivery).
@@ -112,13 +113,25 @@ All of them implement the same toy agent (dice rolling and prime checking), so y
 
 | Example | Description |
 |---------|-------------|
-| [kubernetes/](./kubernetes/) | Run agentevals and an OTel Collector next to kagent, and score a Go ADK agent against a Claude Code harness agent. Includes a Collector workaround for Claude Code spans and the evaluation results coming back as OTel events. |
+| [kubernetes/](./kubernetes/) | Run agentevals and an OTel Collector next to kagent, and score a Go ADK agent against a Claude Code harness agent, with the evaluation results coming back as OTel events. |
+
+## Custom evaluators
+
+[custom_evaluators/](./custom_evaluators/) has two local Python evaluators and an eval config that runs them next to a built in metric and an evaluator from the community repository. The local evaluators import the evaluator SDK, so install it where agentevals runs (`pip install agentevals-evaluator-sdk`):
+
+```bash
+agentevals run samples/helm.json \
+  --config examples/custom_evaluators/eval_config.yaml \
+  --eval-set samples/eval_set_helm.json
+```
+
+See [docs/custom-evaluators.md](../docs/custom-evaluators.md) for the protocol and how to write your own.
 
 ## Custom result sinks
 
 Plugins can deliver run results (partial metrics, final summary, errors) to arbitrary backends alongside the database. Install a package that declares `[project.entry-points."agentevals.sinks"]`, restart agentevals, then reference the plugin's `kind` in `spec.sinks` on `POST /api/runs`.
 
-See [custom_sink/README.md](./custom_sink/README.md) for a minimal setuptools plugin and configuration examples.
+See [custom_sink/README.md](./custom_sink/README.md) for a minimal plugin package and configuration examples.
 
 ## Running the Examples
 
@@ -133,6 +146,6 @@ python examples/sdk_example/context_manager_example.py
 python examples/dice_agent/main.py
 ```
 
-Each zero code example sets its own `agentevals.session_name` and a per process `service.instance.id`, so running it twice gives two sessions. The framework SDKs come from the `e2e` dependency group: `uv sync --all-extras --group e2e`.
+Each zero code example sets its own `agentevals.session_name` and a per process `service.instance.id`, so running it twice gives two sessions. The framework SDKs come from the `e2e` dependency group: `uv sync --all-extras --group e2e`. Pydantic AI is not in it; install it from `zero-code-examples/pydantic-ai/requirements.txt`.
 
 See [docs/otel-compatibility.md](../docs/otel-compatibility.md#sessions) for how sessions work and how to evaluate them.

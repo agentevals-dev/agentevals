@@ -3,8 +3,8 @@
 Demonstrates zero-code integration: any OTel-instrumented agent streams
 traces to agentevals by pointing the OTLP exporter at the receiver.
 
-The only change vs. the original strands_agent example is replacing
-AgentEvalsStreamingProcessor with a standard OTLPSpanExporter.
+Compared with the strands_agent example, the AgentEvals SDK session is
+replaced by a standard OTLPSpanExporter.
 
 Prerequisites:
     1. pip install -r requirements.txt

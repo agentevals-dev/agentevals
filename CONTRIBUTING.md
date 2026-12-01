@@ -16,8 +16,8 @@ Thank you for your interest in contributing to agentevals! This document covers 
 
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) (Python package manager)
-- Node.js 20+ and npm (for the UI)
-- Optionally, [Nix](https://nixos.org/) — the project includes a `flake.nix` devshell
+- Node.js 20.19+ or 22.12+ and npm (for the UI)
+- Optionally, [Nix](https://nixos.org/): the project includes a `flake.nix` devshell
 
 ### Getting Started
 
@@ -93,12 +93,14 @@ For larger changes, open a draft PR early once the issue is agreed, so the appro
 
 - Use type hints for function signatures
 - Keep functions focused and small
+- CI runs `uv run ruff check --no-fix .` and `uv run ruff format --check .`; run them before pushing
 
 ### TypeScript / React
 
 - Follow the project's existing patterns: inline styles, CSS variables, Ant Design components
 - Use TypeScript for type safety
 - Functional components with hooks
+- CI runs `npm run lint` and `npm run build` in `ui/`
 
 ## Commit Messages
 
@@ -110,7 +112,7 @@ type(scope): subject
 body (optional)
 ```
 
-Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`
+Types: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `security`, `chore`
 
 Examples:
 
@@ -125,26 +127,24 @@ test: add coverage for OTLP trace parsing
 
 1. Ensure tests pass
 2. Update documentation if your change affects user-facing behavior
-3. Keep PRs focused — one logical change per PR
+3. Keep PRs focused: one logical change per PR
 4. Request a review from a maintainer
 
 ### PR Checklist
 
-The [PR template](.github/pull_request_template.md) includes this checklist.
-
-- [ ] Links an issue a maintainer agreed to
-- [ ] Tests added or updated
-- [ ] All tests pass (`uv run pytest`)
-- [ ] Documentation updated (if applicable)
-- [ ] Commits are clean with meaningful messages
+Fill in the checklist in the [PR template](.github/pull_request_template.md). It asks for a linked issue, tests, docs, and whether AI helped write the change.
 
 ## Project Structure
 
 ```
-src/agentevals/       # Python backend (FastAPI, CLI, evaluation engine)
+src/agentevals/       # Python backend (FastAPI, gRPC API, CLI, evaluation engine)
 ui/src/               # React frontend (Vite, Ant Design, TypeScript)
+proto/                # gRPC API definitions
+gen/go/               # Generated Go client module
+packages/             # Evaluator SDK for Python
+charts/               # Helm chart
 tests/                # Python tests (pytest)
-examples/             # Agent examples (zero-code, SDK, custom evaluators)
+examples/             # Agent examples (zero-code, SDK, custom evaluators, Kubernetes)
 samples/              # Example traces and eval sets
 docs/                 # Documentation
 ```
@@ -174,7 +174,7 @@ Imports point down only: `otel/` imports nothing from `genai/`, and neither impo
 
 ### Adding an SDK example
 
-Each example directory under `examples/` is self-contained with its own `requirements.txt`. The example needs to actually produce OTel spans. For OpenAI-based agents this means including `opentelemetry-instrumentation-openai-v2` in the requirements. Make sure all framework-specific OTel dependencies are listed in the example's `requirements.txt`.
+Each example directory under `examples/` is self-contained and lists what it needs beyond agentevals in its own `requirements.txt` (or `pyproject.toml` for an installable package). The example needs to actually produce OTel spans. For OpenAI-based agents this means including `opentelemetry-instrumentation-openai-v2` in the requirements. Make sure all framework-specific OTel dependencies are listed in the example's `requirements.txt`.
 
 ## Responsible AI Usage
 

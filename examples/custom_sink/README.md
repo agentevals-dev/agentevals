@@ -1,6 +1,6 @@
 # Custom result sink plugin
 
-This folder is a tiny installable Python package that registers a result **sink** with agentevals via setuptools **entry points**. The worker fans out partial/final/error events to every configured sink in addition to the database.
+This folder is a tiny installable Python package that registers a result **sink** with agentevals via Python package **entry points**. The worker fans out partial/final/error events to every configured sink in addition to the database.
 
 ## What gets implemented
 

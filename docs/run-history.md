@@ -33,19 +33,38 @@ Run the UI in a second terminal (`cd ui && npm run dev`) and open the **Run Hist
 
 | Variable | Purpose |
 |----------|---------|
-| `AGENTEVALS_STORAGE_BACKEND` | `postgres` to enable durable storage; anything else (default) keeps the in-memory backend |
+| `AGENTEVALS_STORAGE_BACKEND` | `memory` (default) or `postgres`. Any other value is a configuration error: the app logs it and `/api/runs` stays unavailable |
 | `AGENTEVALS_DATABASE_URL` | Postgres DSN, e.g. `postgresql://user:pass@host:5432/dbname` |
 | `AGENTEVALS_DATABASE_URL_FILE` | Path to a file containing the DSN (preferred over the inline variable; useful for mounted secrets) |
 | `AGENTEVALS_DATABASE_SCHEMA` | Schema name to use (default `agentevals`) |
+| `AGENTEVALS_AUTO_MIGRATE` | Apply pending migrations on startup (default `true`). With `false`, the app refuses to start when the schema is behind or dirty; run `agentevals migrate up` first |
+| `AGENTEVALS_MIGRATE_LOCK_TIMEOUT` | Seconds to wait for the migration lock (default `60`) |
+| `AGENTEVALS_DB_CONNECT_TIMEOUT_S` | Seconds to keep retrying the first database connection (default `600`) |
 
-On startup with `storage.backend=postgres` the app applies any pending migrations (advisory-lock protected, safe across replicas). For deployment via Helm, see the [Postgres backend section of the README](../README.md#postgres-backend-apiruns).
+Migrations take an advisory lock, so several replicas can start at once.
+
+Runs submitted with `POST /api/runs` are executed by an in-process worker, tuned with:
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `AGENTEVALS_MAX_CONCURRENT_RUNS` | `4` | Runs executed at the same time per process |
+| `AGENTEVALS_RUN_DEADLINE_S` | `300` | Time limit for one run attempt |
+| `AGENTEVALS_HEARTBEAT_S` | `5` | How often a running run renews its lease |
+| `AGENTEVALS_LEASE_S` | `30` | How long a lease lasts; after that another replica can take the run over. Must be greater than the heartbeat |
+| `AGENTEVALS_MAX_RUN_ATTEMPTS` | `3` | Attempts before a run is marked failed |
+| `AGENTEVALS_WORKER_POLL_INTERVAL_S` | `1.0` | How often the worker looks for queued runs |
+
+With Helm, set `storage.backend=postgres` and the `database.postgres.*` values; `database.postgres.autoMigrate` and `database.postgres.connectTimeoutSeconds` map to the variables above. See [`values.yaml`](../charts/agentevals/values.yaml).
 
 ## How runs get persisted
 
-A run is created once per evaluation, best effort: if persistence fails the evaluation result is still returned to the caller. Both evaluation paths persist:
+A run is created once per evaluation, best effort: if persistence fails the evaluation result is still returned to the caller. Every evaluation path persists:
 
-- **Uploaded traces** (`POST /api/evaluate`): the run aggregates every uploaded trace as one evaluation.
-- **Live sessions** (streaming dev server): scoring sessions from the UI persists one run per "Evaluate" click, aggregating the sessions it scored.
+- **Uploaded traces** (`POST /api/evaluate`, `/api/evaluate/stream`, `/api/evaluate/json` and `/api/evaluate/json/stream`): the run aggregates every uploaded trace as one evaluation.
+- **gRPC** (`EvaluationService.EvaluateTraces`): one run per call. Pass `run_id` to choose its id.
+- **Live sessions**: scoring sessions from the UI persists one run per "Evaluate" click, aggregating the sessions it scored.
+
+Evaluation results emitted with `--emit-otel` carry the run id as `agentevals.eval.run.id`.
 
 Each run stores a pre-aggregated `summary` plus one `result` row per (eval case, evaluator):
 
@@ -90,9 +109,11 @@ The zero-code examples set this for you (for example `service.name=langchain-age
 
 When you score other agents against a golden session, the golden defines the eval set and therefore matches itself trivially. To keep scoring meaningful, the golden is excluded from pass or fail counts, the agent list, and the results table, but its latency and token usage are still plotted in the performance charts (labeled as the reference) so you can compare the scored agents against the baseline.
 
-## HTTP API
+## API
 
-All endpoints return `503` (with a hint pointing at `AGENTEVALS_STORAGE_BACKEND=postgres`) when durable storage is not configured.
+The gRPC `RunService` on port 8002 offers the same operations plus `WatchRun`, see [gRPC API](grpc-api.md). The REST endpoints below are served on port 8001.
+
+All REST endpoints return `503` (with a hint pointing at `AGENTEVALS_STORAGE_BACKEND=postgres`) when durable storage is not configured.
 
 | Method + path | Description |
 |---------------|-------------|

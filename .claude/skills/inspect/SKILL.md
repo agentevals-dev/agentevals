@@ -7,7 +7,7 @@ description: >
   get a readable narrative of a session. Trigger on phrases like "show me what my
   agent did", "inspect session", "what happened in that run", "debug my agent",
   "trace through session", "walk me through the last run", "what tools did it call".
-  Requires `agentevals serve --dev` to be running. For scoring/pass-fail evaluation,
+  Requires a running `agentevals serve`. For scoring/pass-fail evaluation,
   use /eval instead.
 ---
 
@@ -20,8 +20,8 @@ is not running. Tell the user:
 uv run agentevals serve --dev
 ```
 
-The `--dev` flag is required — plain `serve` does not enable the WebSocket endpoint
-that sessions stream to. Also note: sessions are in-memory only with a **2-hour TTL**.
+Sessions are created from the spans and logs the agent sends to the OTLP receivers
+(4318 for HTTP, 4317 for gRPC). They are in memory only with a **2-hour TTL**.
 If the server was restarted or the session is older than 2 hours, it is gone.
 
 1. **List sessions** with `list_sessions`. Show session ID, completion status,
