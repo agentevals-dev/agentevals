@@ -15,13 +15,11 @@ RUN npm rebuild esbuild
 COPY ui/ ./
 RUN npm run build
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:f451ed0bb366a673c00f8c785c525714aee443096c7e2376b7b98aa0b74c88d7
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
 
 ARG PYTHON_VERSION=3.14
-# Shared libraries the compiled wheels in the venv link against (scikit-learn and
-# tokenizers need libstdc++); tzdata backs zoneinfo lookups. The upgrade pulls
-# base package fixes (glibc, openssl) newer than the pinned digest whenever this
-# layer rebuilds, so uncached release builds do not wait on a digest bump.
+# Shared libraries the compiled wheels link against, and tzdata for zoneinfo lookups.
+# The digest pins exact glibc and openssl versions, so only a digest bump gets their fixes.
 RUN apk upgrade --no-cache \
     && apk add --no-cache python-${PYTHON_VERSION} ca-certificates libstdc++ \
         zlib libffi sqlite-libs bzip2 xz tzdata
