@@ -138,4 +138,5 @@ rouge-score = ["setuptools"]
 
 [tool.uv]
 # google-adk 2.15+ needs watchdog 7. strands-agents (e2e group) caps it below 7 through 1.69.0.
+# Drop this after the strands-agents release with strands-agents/harness-sdk#6467, which allows watchdog 7.
 override-dependencies = ["watchdog>=7,<8"]
