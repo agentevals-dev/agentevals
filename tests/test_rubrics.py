@@ -28,7 +28,7 @@ from agentevals.builtin_metrics import (
     extract_rubric_details,
     to_rubric_objects,
 )
-from agentevals.config import BuiltinMetricDef, RubricDef, apply_builtin_overrides
+from agentevals.config import RUBRIC_METRIC_TYPES, BuiltinMetricDef, RubricDef, apply_builtin_overrides
 from agentevals.custom_evaluators import evaluate_custom_evaluator
 from agentevals.eval_config_loader import load_eval_config
 from agentevals.genai.extract import extract_conversation
@@ -434,7 +434,7 @@ def _judged_ids(prompt: str) -> list[str]:
     return [rubric["id"] for rubric in json.loads(properties)]
 
 
-def _run_with_echo_judge(monkeypatch, expected, case_rubrics=None):
+def _run_with_echo_judge(monkeypatch, expected, case_rubrics=None, rubrics=None):
     judge = _EchoJudge(model="echo-judge", prompts=[])
     get_evaluator = builtin_metrics.get_evaluator
 
@@ -446,7 +446,9 @@ def _run_with_echo_judge(monkeypatch, expected, case_rubrics=None):
     monkeypatch.setattr(builtin_metrics, "get_evaluator", with_echo_judge)
     actual = [_invocation(inv.invocation_id) for inv in expected]
     result = asyncio.run(
-        evaluate_builtin_metric(CONVERSATION_METRIC, actual, expected, None, 0.5, case_rubrics=case_rubrics)
+        evaluate_builtin_metric(
+            CONVERSATION_METRIC, actual, expected, None, 0.5, rubrics=rubrics, case_rubrics=case_rubrics
+        )
     )
     return result, judge.prompts
 
@@ -540,9 +542,194 @@ class TestDetails:
             {
                 "invocation_id": "a",
                 "rubric_scores": [
-                    {"rubric_id": "grounded", "score": 1.0, "rationale": "no cause was invented"},
-                    {"rubric_id": "corrected", "score": 0.0, "rationale": "the stale value is current"},
+                    {"rubric_id": "grounded", "rubric_text": "", "score": 1.0, "rationale": "no cause was invented"},
+                    {
+                        "rubric_id": "corrected",
+                        "rubric_text": "",
+                        "score": 0.0,
+                        "rationale": "the stale value is current",
+                    },
                 ],
             }
         ]
         assert [r["rubric_id"] for r in details["overall_rubric_scores"]] == ["grounded", "corrected"]
+        assert "warnings" not in details
+
+    def test_rubric_text_comes_from_metric_case_and_invocation_rubrics(self, monkeypatch):
+        expected = [
+            _invocation("first"),
+            _invocation(
+                "second",
+                [
+                    _rubric("final", "Confirms the booking.", "TRAJECTORY_QUALITY"),
+                    _rubric("rubric_0", "A tool-use property this metric ignores.", "TOOL_USE_QUALITY"),
+                ],
+            ),
+        ]
+
+        result, _ = _run_with_echo_judge(
+            monkeypatch,
+            expected,
+            case_rubrics=[_rubric("case", "Keeps the user's dates.", "TRAJECTORY_QUALITY")],
+            rubrics=["Stays polite."],
+        )
+
+        assert result.error is None
+        texts = {"rubric_0": "Stays polite.", "case": "Keeps the user's dates.", "final": "Confirms the booking."}
+        (judged,) = [inv for inv in result.details["per_invocation"] if inv["rubric_scores"]]
+        assert {s["rubric_id"]: s["rubric_text"] for s in judged["rubric_scores"]} == texts
+        assert {s["rubric_id"]: s["rubric_text"] for s in result.details["overall_rubric_scores"]} == texts
+
+    def test_overall_rubric_text_is_empty_when_invocations_disagree(self):
+        def judged(invocation_id, text):
+            return PerInvocationResult(
+                actual_invocation=_invocation(invocation_id, [_rubric("same", text, "FINAL_RESPONSE_QUALITY")]),
+                score=1.0,
+                eval_status=EvalStatus.PASSED,
+                rubric_scores=[RubricScore(rubric_id="same", score=1.0)],
+            )
+
+        result = EvaluationResult(
+            overall_score=1.0,
+            overall_eval_status=EvalStatus.PASSED,
+            per_invocation_results=[judged("a", "First wording."), judged("b", "Second wording.")],
+            overall_rubric_scores=[RubricScore(rubric_id="same", score=1.0)],
+        )
+        details = extract_rubric_details(result, rubric_type="FINAL_RESPONSE_QUALITY")
+        assert [inv["rubric_scores"][0]["rubric_text"] for inv in details["per_invocation"]] == [
+            "First wording.",
+            "Second wording.",
+        ]
+        assert details["overall_rubric_scores"][0]["rubric_text"] == ""
+        assert details["warnings"] == [
+            "rubric 'same' has different text on the judged invocations, so its overall rubric_text is empty"
+        ]
+
+    def test_overall_rubric_text_comes_from_the_judged_turn_only(self, monkeypatch):
+        expected = [
+            _invocation("first", [_rubric("final", "Old wording.", "TRAJECTORY_QUALITY")]),
+            _invocation("second", [_rubric("final", "Confirms the booking.", "TRAJECTORY_QUALITY")]),
+        ]
+
+        result, _ = _run_with_echo_judge(monkeypatch, expected)
+
+        assert result.error is None
+        assert [s["rubric_text"] for s in result.details["overall_rubric_scores"]] == ["Confirms the booking."]
+
+    def test_scores_of_a_metric_without_rubrics_have_empty_text(self):
+        result = EvaluationResult(
+            overall_score=1.0,
+            overall_eval_status=EvalStatus.PASSED,
+            per_invocation_results=[
+                PerInvocationResult(
+                    actual_invocation=_invocation(
+                        "a", [_rubric("reasoning", "A rubric for another metric.", "TOOL_USE_QUALITY")]
+                    ),
+                    score=1.0,
+                    eval_status=EvalStatus.PASSED,
+                    rubric_scores=[RubricScore(rubric_id="reasoning", score=1.0, rationale="the answer matches")],
+                )
+            ],
+            overall_rubric_scores=[RubricScore(rubric_id="reasoning", score=1.0)],
+        )
+        details = extract_rubric_details(result)
+        assert details["per_invocation"][0]["rubric_scores"][0]["rubric_text"] == ""
+        assert details["overall_rubric_scores"][0]["rubric_text"] == ""
+
+    @pytest.mark.parametrize("metric", sorted(RUBRIC_METRIC_TYPES))
+    def test_rubric_text_matches_the_rubrics_adk_sends_the_judge(self, metric):
+        rubric_type = RUBRIC_METRIC_TYPES[metric]
+        other_type = "TOOL_USE_QUALITY" if rubric_type != "TOOL_USE_QUALITY" else "FINAL_RESPONSE_QUALITY"
+        criterion = to_rubric_objects(["Stays polite."])
+        invocation = _invocation(
+            "a",
+            [
+                _rubric("own", "Own type.", rubric_type),
+                _rubric("other", "Other type.", other_type),
+                _rubric("untyped", "No type."),
+            ],
+        )
+        evaluator = builtin_metrics.get_evaluator(build_eval_metric(metric, None, 0.5, rubrics=criterion))
+        evaluator.create_effective_rubrics_list(invocation.rubrics)
+        sent = {r.rubric_id: r.rubric_content.text_property for r in evaluator._effective_rubrics_list}
+        scores = [RubricScore(rubric_id=rubric_id, score=1.0) for rubric_id in [*sent, "other", "untyped"]]
+        result = EvaluationResult(
+            overall_score=1.0,
+            overall_eval_status=EvalStatus.PASSED,
+            per_invocation_results=[
+                PerInvocationResult(
+                    actual_invocation=invocation, score=1.0, eval_status=EvalStatus.PASSED, rubric_scores=scores
+                )
+            ],
+        )
+        details = extract_rubric_details(result, criterion, rubric_type)
+        texts = {s["rubric_id"]: s["rubric_text"] for s in details["per_invocation"][0]["rubric_scores"]}
+        assert sent == {"rubric_0": "Stays polite.", "own": "Own type."}
+        assert texts == {**sent, "other": "", "untyped": ""}
+
+    def test_text_warnings_follow_the_case_rubric_warnings(self, monkeypatch):
+        class Evaluator:
+            def evaluate_invocations(self, actual_invocations, expected_invocations):
+                per_invocation = [
+                    PerInvocationResult(
+                        actual_invocation=inv,
+                        score=1.0,
+                        eval_status=EvalStatus.PASSED,
+                        rubric_scores=[RubricScore(rubric_id="same", score=1.0)],
+                    )
+                    for inv in actual_invocations
+                ]
+                return EvaluationResult(
+                    overall_score=1.0,
+                    overall_eval_status=EvalStatus.PASSED,
+                    per_invocation_results=per_invocation,
+                    overall_rubric_scores=[RubricScore(rubric_id="same", score=1.0)],
+                )
+
+        monkeypatch.setattr(builtin_metrics, "get_evaluator", lambda *args: Evaluator())
+        expected = [
+            _invocation("a", [_rubric("same", "First wording.", "FINAL_RESPONSE_QUALITY")]),
+            _invocation("b", [_rubric("same", "Second wording.", "FINAL_RESPONSE_QUALITY")]),
+        ]
+        result = asyncio.run(
+            evaluate_builtin_metric(
+                METRIC,
+                [_invocation("a"), _invocation("b")],
+                expected,
+                None,
+                0.5,
+                case_rubrics=[_rubric("loose", "No type.")],
+            )
+        )
+
+        assert result.error is None
+        assert result.details["warnings"] == [
+            "eval case rubric 'loose' ignored: type None; metric requires 'FINAL_RESPONSE_QUALITY'",
+            "rubric 'same' has different text on the judged invocations, so its overall rubric_text is empty",
+        ]
+
+    def test_a_score_for_an_id_the_turn_lacks_blanks_the_overall_text(self):
+        def judged(invocation_id, rubrics):
+            return PerInvocationResult(
+                actual_invocation=_invocation(invocation_id, rubrics),
+                score=1.0,
+                eval_status=EvalStatus.PASSED,
+                rubric_scores=[RubricScore(rubric_id="confirms", score=1.0)],
+            )
+
+        result = EvaluationResult(
+            overall_score=1.0,
+            overall_eval_status=EvalStatus.PASSED,
+            per_invocation_results=[
+                judged("a", [_rubric("confirms", "Confirms the booking.", "FINAL_RESPONSE_QUALITY")]),
+                judged("b", []),
+            ],
+            overall_rubric_scores=[RubricScore(rubric_id="confirms", score=1.0)],
+        )
+        details = extract_rubric_details(result, rubric_type="FINAL_RESPONSE_QUALITY")
+        assert [inv["rubric_scores"][0]["rubric_text"] for inv in details["per_invocation"]] == [
+            "Confirms the booking.",
+            "",
+        ]
+        assert details["overall_rubric_scores"][0]["rubric_text"] == ""
+        assert len(details["warnings"]) == 1
