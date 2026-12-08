@@ -36,6 +36,11 @@ INFORMATIONAL_METRICS = frozenset(
     {"tool_call_count_v1", "inference_call_count_v1", "token_usage_v1", "invocation_duration_v1"}
 )
 
+# Caps on the rubrics the judge gets per invocation. The config check here runs first.
+# builtin_metrics.attach_case_rubrics applies them again after eval set rubrics join.
+MAX_RUBRICS_PER_INVOCATION = 20
+MAX_RUBRIC_TEXT_LENGTH = 1000
+
 GroupBy = Literal["auto", "trace", "conversation"]
 
 
@@ -115,6 +120,21 @@ class BuiltinMetricDef(BaseModel):
             raise ValueError(
                 f"Built-in metric '{self.name}' does not take rubrics. "
                 f"Metrics that do: {', '.join(sorted(RUBRIC_METRIC_TYPES))}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _rubrics_within_limits(self) -> BuiltinMetricDef:
+        rubrics = self.rubrics or []
+        if len(rubrics) > MAX_RUBRICS_PER_INVOCATION:
+            raise ValueError(
+                f"Built-in metric '{self.name}' has {len(rubrics)} rubrics. The limit is {MAX_RUBRICS_PER_INVOCATION}"
+            )
+        too_long = [r.id for r in rubrics if len(r.text) > MAX_RUBRIC_TEXT_LENGTH]
+        if too_long:
+            raise ValueError(
+                f"Built-in metric '{self.name}' has rubric text over {MAX_RUBRIC_TEXT_LENGTH} characters. "
+                "Rubric ids: " + ", ".join(too_long)
             )
         return self
 

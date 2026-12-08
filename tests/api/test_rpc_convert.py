@@ -11,11 +11,19 @@ import grpc
 import pytest
 from google.adk.evaluation.eval_metrics import ToolTrajectoryCriterion
 from google.adk.evaluation.evaluator import EvalStatus
+from pydantic import ValidationError
 
 from agentevals.api.rpc import convert
 from agentevals.api.rpc.policy import ApiError
 from agentevals.api.v1alpha1 import common_pb2, evaluation_pb2, runs_pb2
-from agentevals.config import BuiltinMetricDef, CodeEvaluatorDef, EvalParams, GroupBy, RemoteEvaluatorDef
+from agentevals.config import (
+    MAX_RUBRICS_PER_INVOCATION,
+    BuiltinMetricDef,
+    CodeEvaluatorDef,
+    EvalParams,
+    GroupBy,
+    RemoteEvaluatorDef,
+)
 from agentevals.runner import MetricResult
 from agentevals.storage.models import Result, ResultStatus, Run, RunSpec, RunStatus, TraceTarget
 
@@ -101,6 +109,15 @@ class TestEvalParams:
         with pytest.raises(ApiError) as error:
             convert.eval_params_from_pb(evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator()]))
         assert error.value.code == grpc.StatusCode.INVALID_ARGUMENT
+
+    def test_oversized_rubrics_are_refused(self):
+        builtin = evaluation_pb2.BuiltinEvaluator(
+            name="rubric_based_final_response_quality_v1",
+            rubrics=[evaluation_pb2.Rubric(id=f"r{i}", text="t") for i in range(MAX_RUBRICS_PER_INVOCATION + 1)],
+        )
+        params = evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator(builtin=builtin)])
+        with pytest.raises(ValidationError, match="The limit is 20"):
+            convert.eval_params_from_pb(params)
 
 
 def _spec(target: TraceTarget) -> RunSpec:
