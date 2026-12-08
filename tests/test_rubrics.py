@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import textwrap
 from collections.abc import AsyncGenerator
 
@@ -431,10 +432,12 @@ class _EchoJudge(BaseLlm):
 
 def _judged_ids(prompt: str) -> list[str]:
     properties = prompt.rsplit("<properties>", 1)[1].split("</properties>", 1)[0]
+    if "[id: " in properties:  # the per-turn metrics list properties as bullets, not JSON
+        return re.findall(r"\[id: ([^\]]+)\]", properties)
     return [rubric["id"] for rubric in json.loads(properties)]
 
 
-def _run_with_echo_judge(monkeypatch, expected, case_rubrics=None, rubrics=None):
+def _run_with_echo_judge(monkeypatch, expected, case_rubrics=None, rubrics=None, metric=CONVERSATION_METRIC):
     judge = _EchoJudge(model="echo-judge", prompts=[])
     get_evaluator = builtin_metrics.get_evaluator
 
@@ -446,9 +449,7 @@ def _run_with_echo_judge(monkeypatch, expected, case_rubrics=None, rubrics=None)
     monkeypatch.setattr(builtin_metrics, "get_evaluator", with_echo_judge)
     actual = [_invocation(inv.invocation_id) for inv in expected]
     result = asyncio.run(
-        evaluate_builtin_metric(
-            CONVERSATION_METRIC, actual, expected, None, 0.5, rubrics=rubrics, case_rubrics=case_rubrics
-        )
+        evaluate_builtin_metric(metric, actual, expected, None, 0.5, rubrics=rubrics, case_rubrics=case_rubrics)
     )
     return result, judge.prompts
 
@@ -580,6 +581,23 @@ class TestDetails:
         assert {s["rubric_id"]: s["rubric_text"] for s in judged["rubric_scores"]} == texts
         assert {s["rubric_id"]: s["rubric_text"] for s in result.details["overall_rubric_scores"]} == texts
 
+    def test_each_turn_keeps_the_scores_of_its_own_rubrics(self, monkeypatch):
+        # ADK before 2.15 matched every turn's scores to the last turn's rubrics and dropped the rest.
+        expected = [
+            _invocation("first", [_rubric("names", "Names the release.", "FINAL_RESPONSE_QUALITY")]),
+            _invocation("second", [_rubric("version", "Gives the chart version.", "FINAL_RESPONSE_QUALITY")]),
+        ]
+
+        result, _ = _run_with_echo_judge(monkeypatch, expected, metric=METRIC)
+
+        assert result.error is None
+        assert [
+            [(s["rubric_id"], s["score"]) for s in inv["rubric_scores"]] for inv in result.details["per_invocation"]
+        ] == [
+            [("names", 1.0)],
+            [("version", 1.0)],
+        ]
+
     def test_overall_rubric_text_is_empty_when_invocations_disagree(self):
         def judged(invocation_id, text):
             return PerInvocationResult(
@@ -651,7 +669,7 @@ class TestDetails:
         )
         evaluator = builtin_metrics.get_evaluator(build_eval_metric(metric, None, 0.5, rubrics=criterion))
         evaluator.create_effective_rubrics_list(invocation.rubrics)
-        sent = {r.rubric_id: r.rubric_content.text_property for r in evaluator._effective_rubrics_list}
+        sent = {r.rubric_id: r.rubric_content.text_property for r in evaluator.get_effective_rubrics_list()}
         scores = [RubricScore(rubric_id=rubric_id, score=1.0) for rubric_id in [*sent, "other", "untyped"]]
         result = EvaluationResult(
             overall_score=1.0,
