@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -307,7 +307,7 @@ def attach_case_rubrics(
                     continue
                 if warning not in warnings:
                     warnings.append(warning)
-        effective = [*(criterion_rubrics or []), *(r for r in combined if r.type == metric_type)]
+        effective = _effective_rubrics(criterion_rubrics, combined, metric_type)
         ids = [r.rubric_id for r in effective]
         if len(ids) != len(set(ids)):
             raise ValueError(f"Rubric ids must be distinct across metric, case and invocation {index}: {ids}")
@@ -319,29 +319,64 @@ def has_rubric_scores(eval_result: EvaluationResult) -> bool:
     return bool(eval_result.overall_rubric_scores) or any(r.rubric_scores for r in eval_result.per_invocation_results)
 
 
-def extract_rubric_details(eval_result: EvaluationResult) -> dict[str, Any]:
-    """Per-rubric scores and rationale, per invocation and overall, from any metric that returns them."""
+def _effective_rubrics(
+    criterion_rubrics: list[Rubric] | None, invocation_rubrics: list[Rubric] | None, rubric_type: str | None
+) -> list[Rubric]:
+    """The rubrics the judge sees on one invocation: metric rubrics, then invocation rubrics of the metric's type."""
+    return [*(criterion_rubrics or []), *(r for r in invocation_rubrics or [] if rubric_type and r.type == rubric_type)]
 
-    def _score(rubric_score: Any) -> dict[str, Any]:
+
+def _rubric_texts(rubrics: Iterable[Rubric]) -> dict[str, str]:
+    return {r.rubric_id: r.rubric_content.text_property or "" for r in rubrics}
+
+
+def extract_rubric_details(
+    eval_result: EvaluationResult,
+    criterion_rubrics: list[Rubric] | None = None,
+    rubric_type: str | None = None,
+) -> dict[str, Any]:
+    """Per-rubric scores, rationale and text, per invocation and overall, from any metric that returns them.
+
+    ``rubric_text`` is empty when no rubric in effect has the id, or overall when scored invocations disagree on it.
+    """
+
+    def _score(rubric_score: Any, texts: dict[str, str]) -> dict[str, Any]:
         return {
             "rubric_id": rubric_score.rubric_id,
+            "rubric_text": texts.get(rubric_score.rubric_id, ""),
             "score": rubric_score.score,
             "rationale": rubric_score.rationale,
         }
 
+    overall_texts = _rubric_texts(criterion_rubrics or [])
+    disagreeing: list[str] = []
     per_invocation = []
     for per_inv_result in eval_result.per_invocation_results:
         actual_inv = per_inv_result.actual_invocation
+        texts = _rubric_texts(
+            _effective_rubrics(criterion_rubrics, actual_inv.rubrics if actual_inv else None, rubric_type)
+        )
+        for rubric_id in dict.fromkeys(r.rubric_id for r in per_inv_result.rubric_scores or []):
+            if overall_texts.setdefault(rubric_id, texts.get(rubric_id, "")) != texts.get(rubric_id, ""):
+                overall_texts[rubric_id] = ""
+                if rubric_id not in disagreeing:
+                    disagreeing.append(rubric_id)
         per_invocation.append(
             {
                 "invocation_id": actual_inv.invocation_id if actual_inv else None,
-                "rubric_scores": [_score(r) for r in per_inv_result.rubric_scores or []],
+                "rubric_scores": [_score(r, texts) for r in per_inv_result.rubric_scores or []],
             }
         )
-    return {
+    details: dict[str, Any] = {
         "per_invocation": per_invocation,
-        "overall_rubric_scores": [_score(r) for r in eval_result.overall_rubric_scores or []],
+        "overall_rubric_scores": [_score(r, overall_texts) for r in eval_result.overall_rubric_scores or []],
     }
+    if disagreeing:
+        details["warnings"] = [
+            f"rubric '{rubric_id}' has different text on the judged invocations, so its overall rubric_text is empty"
+            for rubric_id in disagreeing
+        ]
+    return details
 
 
 def build_eval_metric(
@@ -570,8 +605,8 @@ async def evaluate_builtin_metric(
         )
 
     rubric_warnings: list[str] = []
+    rubric_objects = to_rubric_objects(rubrics)
     if metric_name in RUBRIC_METRIC_TYPES:
-        rubric_objects = to_rubric_objects(rubrics)
         try:
             actual_invocations, rubric_warnings = attach_case_rubrics(
                 metric_name, actual_invocations, expected_invocations, case_rubrics, rubric_objects
@@ -640,9 +675,9 @@ async def evaluate_builtin_metric(
         if metric_name == "tool_trajectory_avg_score":
             details = extract_trajectory_details(eval_result)
         elif metric_name in RUBRIC_METRIC_TYPES or has_rubric_scores(eval_result):
-            details = extract_rubric_details(eval_result)
-            if rubric_warnings:
-                details["warnings"] = rubric_warnings
+            details = extract_rubric_details(eval_result, rubric_objects, RUBRIC_METRIC_TYPES.get(metric_name))
+            if rubric_warnings or "warnings" in details:
+                details["warnings"] = [*rubric_warnings, *details.get("warnings", [])]
 
         return MetricResult(
             metric_name=metric_name,
