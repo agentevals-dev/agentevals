@@ -144,6 +144,7 @@ export declare type BuiltinEvaluator = Message<"agentevals.api.v1alpha1.BuiltinE
 
   /**
    * Rubrics for the rubric_based_* metrics that take them. Ids are unique.
+   * At most 20. The limit also applies to each judged invocation, with eval set rubrics counted.
    *
    * @generated from field: repeated agentevals.api.v1alpha1.Rubric rubrics = 7;
    */
@@ -163,11 +164,15 @@ export declare const BuiltinEvaluatorSchema: GenMessage<BuiltinEvaluator>;
  */
 export declare type Rubric = Message<"agentevals.api.v1alpha1.Rubric"> & {
   /**
+   * At most 128 characters.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * At most 1000 characters.
+   *
    * @generated from field: string text = 2;
    */
   text: string;

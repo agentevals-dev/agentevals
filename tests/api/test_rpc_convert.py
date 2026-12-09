@@ -5,19 +5,34 @@ from __future__ import annotations
 import math
 import typing
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import grpc
 import pytest
 from google.adk.evaluation.eval_metrics import ToolTrajectoryCriterion
 from google.adk.evaluation.evaluator import EvalStatus
+from pydantic import ValidationError
 
 from agentevals.api.rpc import convert
 from agentevals.api.rpc.policy import ApiError
 from agentevals.api.v1alpha1 import common_pb2, evaluation_pb2, runs_pb2
-from agentevals.config import BuiltinMetricDef, CodeEvaluatorDef, EvalParams, GroupBy, RemoteEvaluatorDef
+from agentevals.config import (
+    MAX_RUBRIC_ID_LENGTH,
+    MAX_RUBRIC_TEXT_LENGTH,
+    MAX_RUBRICS_PER_INVOCATION,
+    BuiltinMetricDef,
+    CodeEvaluatorDef,
+    EvalParams,
+    GroupBy,
+    RemoteEvaluatorDef,
+)
 from agentevals.runner import MetricResult
 from agentevals.storage.models import Result, ResultStatus, Run, RunSpec, RunStatus, TraceTarget
+
+EVALUATION_PROTO = (
+    Path(__file__).resolve().parents[2] / "proto" / "agentevals" / "api" / "v1alpha1" / "evaluation.proto"
+)
 
 
 def _proto_values(enum) -> set[int]:
@@ -101,6 +116,21 @@ class TestEvalParams:
         with pytest.raises(ApiError) as error:
             convert.eval_params_from_pb(evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator()]))
         assert error.value.code == grpc.StatusCode.INVALID_ARGUMENT
+
+    def test_oversized_rubrics_are_refused(self):
+        builtin = evaluation_pb2.BuiltinEvaluator(
+            name="rubric_based_final_response_quality_v1",
+            rubrics=[evaluation_pb2.Rubric(id=f"r{i}", text="t") for i in range(MAX_RUBRICS_PER_INVOCATION + 1)],
+        )
+        params = evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator(builtin=builtin)])
+        with pytest.raises(ValidationError, match=f"at most {MAX_RUBRICS_PER_INVOCATION} items"):
+            convert.eval_params_from_pb(params)
+
+    def test_proto_states_the_rubric_limits(self):
+        proto = EVALUATION_PROTO.read_text()
+        assert f"At most {MAX_RUBRICS_PER_INVOCATION}. The limit" in proto
+        assert f"At most {MAX_RUBRIC_ID_LENGTH} characters" in proto
+        assert f"At most {MAX_RUBRIC_TEXT_LENGTH} characters" in proto
 
 
 def _spec(target: TraceTarget) -> RunSpec:

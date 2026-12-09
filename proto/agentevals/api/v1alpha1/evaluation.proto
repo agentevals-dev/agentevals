@@ -57,12 +57,15 @@ message BuiltinEvaluator {
   // Base URL of an OpenAI compatible judge endpoint.
   string judge_base_url = 6;
   // Rubrics for the rubric_based_* metrics that take them. Ids are unique.
+  // At most 20. The limit also applies to each judged invocation, with eval set rubrics counted.
   repeated Rubric rubrics = 7;
 }
 
 // One property a rubric metric's judge checks.
 message Rubric {
+  // At most 128 characters.
   string id = 1;
+  // At most 1000 characters.
   string text = 2;
 }
 

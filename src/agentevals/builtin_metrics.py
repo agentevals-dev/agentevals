@@ -29,7 +29,13 @@ from google.adk.evaluation.eval_metrics import (
 from google.adk.evaluation.eval_rubrics import Rubric, RubricContent
 from google.adk.evaluation.evaluator import EvaluationResult, Evaluator
 
-from .config import INFORMATIONAL_METRICS, RUBRIC_METRIC_TYPES
+from .config import (
+    INFORMATIONAL_METRICS,
+    MAX_RUBRIC_ID_LENGTH,
+    MAX_RUBRIC_TEXT_LENGTH,
+    MAX_RUBRICS_PER_INVOCATION,
+    RUBRIC_METRIC_TYPES,
+)
 from .resolvers import get_resolved_credential
 
 logger = logging.getLogger(__name__)
@@ -311,8 +317,28 @@ def attach_case_rubrics(
         ids = [r.rubric_id for r in effective]
         if len(ids) != len(set(ids)):
             raise ValueError(f"Rubric ids must be distinct across metric, case and invocation {index}: {ids}")
+        if index >= first_judged:
+            _check_rubric_limits(metric_name, index, effective)
         attached.append(actual.model_copy(update={"rubrics": combined}))
     return attached, warnings
+
+
+def _check_rubric_limits(metric_name: str, index: int, rubrics: list[Rubric]) -> None:
+    if len(rubrics) > MAX_RUBRICS_PER_INVOCATION:
+        raise ValueError(
+            f"Metric '{metric_name}' has {len(rubrics)} rubrics from metric, case and invocation {index}. "
+            f"The limit is {MAX_RUBRICS_PER_INVOCATION}"
+        )
+    if any(len(r.rubric_id) > MAX_RUBRIC_ID_LENGTH for r in rubrics):
+        raise ValueError(
+            f"Metric '{metric_name}' has a rubric id over {MAX_RUBRIC_ID_LENGTH} characters on invocation {index}"
+        )
+    too_long = [r.rubric_id for r in rubrics if len(r.rubric_content.text_property or "") > MAX_RUBRIC_TEXT_LENGTH]
+    if too_long:
+        raise ValueError(
+            f"Metric '{metric_name}' has rubric text over {MAX_RUBRIC_TEXT_LENGTH} characters on invocation {index}. "
+            "Rubric ids: " + ", ".join(too_long)
+        )
 
 
 def has_rubric_scores(eval_result: EvaluationResult) -> bool:
