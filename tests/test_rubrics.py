@@ -30,6 +30,7 @@ from agentevals.builtin_metrics import (
     to_rubric_objects,
 )
 from agentevals.config import (
+    MAX_RUBRIC_ID_LENGTH,
     MAX_RUBRIC_TEXT_LENGTH,
     MAX_RUBRICS_PER_INVOCATION,
     RUBRIC_METRIC_TYPES,
@@ -94,19 +95,27 @@ class TestConfig:
     @pytest.mark.parametrize(
         ("rubrics", "message"),
         [
-            ([f"rule {i}" for i in range(MAX_RUBRICS_PER_INVOCATION + 1)], "21 rubrics. The limit is 20"),
+            (
+                [f"rule {i}" for i in range(MAX_RUBRICS_PER_INVOCATION + 1)],
+                f"rubrics\n  List should have at most {MAX_RUBRICS_PER_INVOCATION} items",
+            ),
             (
                 [{"id": "long", "text": "x" * (MAX_RUBRIC_TEXT_LENGTH + 1)}],
-                "rubric text over 1000 characters. Rubric ids: long",
+                f"rubrics.0.text\n  String should have at most {MAX_RUBRIC_TEXT_LENGTH} characters",
+            ),
+            (
+                [{"id": "x" * (MAX_RUBRIC_ID_LENGTH + 1), "text": "one"}],
+                f"rubrics.0.id\n  String should have at most {MAX_RUBRIC_ID_LENGTH} characters",
             ),
         ],
     )
-    def test_oversized_rubrics_are_refused_with_the_metric_and_limit(self, rubrics, message):
-        with pytest.raises(ValueError, match=rf"'{METRIC}' has {message}"):
+    def test_oversized_rubrics_are_refused_with_the_field_and_limit(self, rubrics, message):
+        with pytest.raises(ValueError, match=message):
             BuiltinMetricDef.model_validate({"name": METRIC, "type": "builtin", "rubrics": rubrics})
 
     def test_rubrics_at_the_limits_are_accepted(self):
-        rubrics = [{"id": f"r{i}", "text": "x" * MAX_RUBRIC_TEXT_LENGTH} for i in range(MAX_RUBRICS_PER_INVOCATION)]
+        rubrics = [{"id": f"r{i}", "text": "x" * MAX_RUBRIC_TEXT_LENGTH} for i in range(MAX_RUBRICS_PER_INVOCATION - 1)]
+        rubrics.append({"id": "x" * MAX_RUBRIC_ID_LENGTH, "text": "t"})
         metric = BuiltinMetricDef.model_validate({"name": METRIC, "type": "builtin", "rubrics": rubrics})
         assert len(metric.rubrics) == MAX_RUBRICS_PER_INVOCATION
 
@@ -801,10 +810,20 @@ class TestEffectiveRubricLimits:
         result = self._evaluate(monkeypatch, expected=expected)
         assert result.error.endswith(f"over {MAX_RUBRIC_TEXT_LENGTH} characters on invocation 0. Rubric ids: long")
 
+    def test_long_invocation_rubric_id_is_refused(self, monkeypatch):
+        long_id = "x" * (MAX_RUBRIC_ID_LENGTH + 1)
+        expected = [_invocation("a", [_rubric(long_id, "t", "FINAL_RESPONSE_QUALITY")])]
+        result = self._evaluate(monkeypatch, expected=expected)
+        assert result.error == (
+            f"Metric '{METRIC}' has a rubric id over {MAX_RUBRIC_ID_LENGTH} characters on invocation 0"
+        )
+
     def test_eval_set_rubrics_at_the_limits_are_accepted(self):
         text = "x" * MAX_RUBRIC_TEXT_LENGTH
         case = [_rubric(f"case{i}", text, "FINAL_RESPONSE_QUALITY") for i in range(MAX_RUBRICS_PER_INVOCATION - 1)]
-        attached, _ = attach_case_rubrics(METRIC, [_invocation("a")], None, case, [_rubric("cfg", text)])
+        attached, _ = attach_case_rubrics(
+            METRIC, [_invocation("a")], None, case, [_rubric("x" * MAX_RUBRIC_ID_LENGTH, text)]
+        )
         assert len(attached[0].rubrics) == MAX_RUBRICS_PER_INVOCATION - 1
 
     def test_unjudged_earlier_turns_do_not_count(self):

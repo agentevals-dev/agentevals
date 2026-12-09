@@ -98,7 +98,7 @@ Each evaluator entry in the `evaluators` list uses the following fields. The `ty
 | `threshold` | no | `0.5` | Score at or above this value means PASSED |
 | `judge_model` | no | ADK default | Judge model for LLM-backed metrics |
 | `trajectory_match_type` | no | `EXACT` | `EXACT`, `IN_ORDER` or `ANY_ORDER`, for `tool_trajectory_avg_score` |
-| `rubrics` | for `rubric_based_final_response_quality_v1`, `rubric_based_tool_use_quality_v1` and `rubric_based_multi_turn_trajectory_quality_v1` | | A list of `{id, text}` mappings, or plain strings (given positional ids `rubric_0`, `rubric_1`, ...). Ids must be unique. A metric takes at most 20 rubrics, each with at most 1000 characters of text. The same limits apply to each judged invocation, counting config, eval case and invocation rubrics together. Config rubrics have no `type` field. Other metrics reject `rubrics` |
+| `rubrics` | for `rubric_based_final_response_quality_v1`, `rubric_based_tool_use_quality_v1` and `rubric_based_multi_turn_trajectory_quality_v1` | | A list of `{id, text}` mappings, or plain strings (given positional ids `rubric_0`, `rubric_1`, ...). Ids must be unique. A metric takes at most 20 rubrics, each with an id of at most 128 characters and at most 1000 characters of text. The same limits apply to each judged invocation, counting config, eval case and invocation rubrics together. Config rubrics have no `type` field. Other metrics reject `rubrics` |
 | `credential_ref` | no | | Name of a credential the judge key is resolved from (API runs) |
 | `judge_base_url` | no | | Base URL of an OpenAI-compatible judge endpoint |
 

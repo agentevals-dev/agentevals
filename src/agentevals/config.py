@@ -40,6 +40,7 @@ INFORMATIONAL_METRICS = frozenset(
 # builtin_metrics.attach_case_rubrics applies them again after eval set rubrics join.
 MAX_RUBRICS_PER_INVOCATION = 20
 MAX_RUBRIC_TEXT_LENGTH = 1000
+MAX_RUBRIC_ID_LENGTH = 128
 
 GroupBy = Literal["auto", "trace", "conversation"]
 
@@ -49,8 +50,8 @@ class RubricDef(BaseModel):
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
 
-    id: str = Field(min_length=1)
-    text: str = Field(min_length=1)
+    id: str = Field(min_length=1, max_length=MAX_RUBRIC_ID_LENGTH)
+    text: str = Field(min_length=1, max_length=MAX_RUBRIC_TEXT_LENGTH)
 
     @field_validator("id", "text")
     @classmethod
@@ -71,7 +72,9 @@ class BuiltinMetricDef(BaseModel):
     judge_model: str | None = None
     trajectory_match_type: str | None = None
     rubrics: list[RubricDef] | None = Field(
-        default=None, description="Named {id, text} properties, or strings with positional ids, for rubric metrics."
+        default=None,
+        max_length=MAX_RUBRICS_PER_INVOCATION,
+        description="Named {id, text} properties, or strings with positional ids, for rubric metrics.",
     )
     credential_ref: str | None = Field(
         default=None,
@@ -120,21 +123,6 @@ class BuiltinMetricDef(BaseModel):
             raise ValueError(
                 f"Built-in metric '{self.name}' does not take rubrics. "
                 f"Metrics that do: {', '.join(sorted(RUBRIC_METRIC_TYPES))}"
-            )
-        return self
-
-    @model_validator(mode="after")
-    def _rubrics_within_limits(self) -> BuiltinMetricDef:
-        rubrics = self.rubrics or []
-        if len(rubrics) > MAX_RUBRICS_PER_INVOCATION:
-            raise ValueError(
-                f"Built-in metric '{self.name}' has {len(rubrics)} rubrics. The limit is {MAX_RUBRICS_PER_INVOCATION}"
-            )
-        too_long = [r.id for r in rubrics if len(r.text) > MAX_RUBRIC_TEXT_LENGTH]
-        if too_long:
-            raise ValueError(
-                f"Built-in metric '{self.name}' has rubric text over {MAX_RUBRIC_TEXT_LENGTH} characters. "
-                "Rubric ids: " + ", ".join(too_long)
             )
         return self
 

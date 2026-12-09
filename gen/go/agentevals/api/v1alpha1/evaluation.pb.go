@@ -329,6 +329,7 @@ type BuiltinEvaluator struct {
 	// Base URL of an OpenAI compatible judge endpoint.
 	JudgeBaseUrl string `protobuf:"bytes,6,opt,name=judge_base_url,json=judgeBaseUrl,proto3" json:"judge_base_url,omitempty"`
 	// Rubrics for the rubric_based_* metrics that take them. Ids are unique.
+	// At most 20. The limit also applies to each judged invocation, with eval set rubrics counted.
 	Rubrics       []*Rubric `protobuf:"bytes,7,rep,name=rubrics,proto3" json:"rubrics,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -415,9 +416,11 @@ func (x *BuiltinEvaluator) GetRubrics() []*Rubric {
 
 // One property a rubric metric's judge checks.
 type Rubric struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// At most 128 characters.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// At most 1000 characters.
+	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import typing
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import grpc
@@ -17,6 +18,8 @@ from agentevals.api.rpc import convert
 from agentevals.api.rpc.policy import ApiError
 from agentevals.api.v1alpha1 import common_pb2, evaluation_pb2, runs_pb2
 from agentevals.config import (
+    MAX_RUBRIC_ID_LENGTH,
+    MAX_RUBRIC_TEXT_LENGTH,
     MAX_RUBRICS_PER_INVOCATION,
     BuiltinMetricDef,
     CodeEvaluatorDef,
@@ -26,6 +29,10 @@ from agentevals.config import (
 )
 from agentevals.runner import MetricResult
 from agentevals.storage.models import Result, ResultStatus, Run, RunSpec, RunStatus, TraceTarget
+
+EVALUATION_PROTO = (
+    Path(__file__).resolve().parents[2] / "proto" / "agentevals" / "api" / "v1alpha1" / "evaluation.proto"
+)
 
 
 def _proto_values(enum) -> set[int]:
@@ -116,8 +123,14 @@ class TestEvalParams:
             rubrics=[evaluation_pb2.Rubric(id=f"r{i}", text="t") for i in range(MAX_RUBRICS_PER_INVOCATION + 1)],
         )
         params = evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator(builtin=builtin)])
-        with pytest.raises(ValidationError, match="The limit is 20"):
+        with pytest.raises(ValidationError, match=f"at most {MAX_RUBRICS_PER_INVOCATION} items"):
             convert.eval_params_from_pb(params)
+
+    def test_proto_states_the_rubric_limits(self):
+        proto = EVALUATION_PROTO.read_text()
+        assert f"At most {MAX_RUBRICS_PER_INVOCATION}. The limit" in proto
+        assert f"At most {MAX_RUBRIC_ID_LENGTH} characters" in proto
+        assert f"At most {MAX_RUBRIC_TEXT_LENGTH} characters" in proto
 
 
 def _spec(target: TraceTarget) -> RunSpec:
