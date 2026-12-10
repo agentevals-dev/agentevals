@@ -13,6 +13,9 @@ service EvaluationService {
   // group's results, and the final result, after which the stream ends. When run storage is
   // configured, the evaluation is also recorded as a run.
   rpc EvaluateTraces(EvaluateTracesRequest) returns (stream EvaluateTracesResponse);
+  // Checks evaluation parameters as EvaluateTraces does, without evaluating, and returns its INVALID_ARGUMENT
+  // message. Only a run checks metric names, credential refs, code evaluator files and eval set rubrics.
+  rpc ValidateEvalParams(ValidateEvalParamsRequest) returns (ValidateEvalParamsResponse);
 }
 
 message ListMetricsRequest {}
@@ -117,6 +120,12 @@ message EvalParams {
   // Unset means GROUP_BY_AUTO.
   GroupBy group_by = 4;
 }
+
+message ValidateEvalParamsRequest {
+  EvalParams params = 1;
+}
+
+message ValidateEvalParamsResponse {}
 
 enum EvalStatus {
   EVAL_STATUS_UNSPECIFIED = 0;

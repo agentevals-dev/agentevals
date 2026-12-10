@@ -166,6 +166,36 @@ export declare type JudgeKeys = Message<"agentevals.api.v1alpha1.JudgeKeys"> & {
 export declare const JudgeKeysSchema: GenMessage<JudgeKeys>;
 
 /**
+ * Limits on the rubrics of a rubric metric. Lengths count Unicode code points.
+ *
+ * @generated from message agentevals.api.v1alpha1.RubricLimits
+ */
+export declare type RubricLimits = Message<"agentevals.api.v1alpha1.RubricLimits"> & {
+  /**
+   * Per evaluator, and per judged invocation after adding eval set rubrics of the metric's type.
+   *
+   * @generated from field: int32 max_rubrics = 1;
+   */
+  maxRubrics: number;
+
+  /**
+   * @generated from field: int32 max_text_length = 2;
+   */
+  maxTextLength: number;
+
+  /**
+   * @generated from field: int32 max_id_length = 3;
+   */
+  maxIdLength: number;
+};
+
+/**
+ * Describes the message agentevals.api.v1alpha1.RubricLimits.
+ * Use `create(RubricLimitsSchema)` to create a new message.
+ */
+export declare const RubricLimitsSchema: GenMessage<RubricLimits>;
+
+/**
  * @generated from message agentevals.api.v1alpha1.GetConfigResponse
  */
 export declare type GetConfigResponse = Message<"agentevals.api.v1alpha1.GetConfigResponse"> & {
@@ -197,6 +227,11 @@ export declare type GetConfigResponse = Message<"agentevals.api.v1alpha1.GetConf
    * @generated from field: agentevals.api.v1alpha1.JudgeKeys judge_keys = 5;
    */
   judgeKeys?: JudgeKeys | undefined;
+
+  /**
+   * @generated from field: agentevals.api.v1alpha1.RubricLimits rubric_limits = 6;
+   */
+  rubricLimits?: RubricLimits | undefined;
 };
 
 /**

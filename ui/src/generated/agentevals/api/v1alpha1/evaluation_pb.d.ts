@@ -367,6 +367,34 @@ export declare type EvalParams = Message<"agentevals.api.v1alpha1.EvalParams"> &
 export declare const EvalParamsSchema: GenMessage<EvalParams>;
 
 /**
+ * @generated from message agentevals.api.v1alpha1.ValidateEvalParamsRequest
+ */
+export declare type ValidateEvalParamsRequest = Message<"agentevals.api.v1alpha1.ValidateEvalParamsRequest"> & {
+  /**
+   * @generated from field: agentevals.api.v1alpha1.EvalParams params = 1;
+   */
+  params?: EvalParams | undefined;
+};
+
+/**
+ * Describes the message agentevals.api.v1alpha1.ValidateEvalParamsRequest.
+ * Use `create(ValidateEvalParamsRequestSchema)` to create a new message.
+ */
+export declare const ValidateEvalParamsRequestSchema: GenMessage<ValidateEvalParamsRequest>;
+
+/**
+ * @generated from message agentevals.api.v1alpha1.ValidateEvalParamsResponse
+ */
+export declare type ValidateEvalParamsResponse = Message<"agentevals.api.v1alpha1.ValidateEvalParamsResponse"> & {
+};
+
+/**
+ * Describes the message agentevals.api.v1alpha1.ValidateEvalParamsResponse.
+ * Use `create(ValidateEvalParamsResponseSchema)` to create a new message.
+ */
+export declare const ValidateEvalParamsResponseSchema: GenMessage<ValidateEvalParamsResponse>;
+
+/**
  * A metric's result for one turn.
  *
  * @generated from message agentevals.api.v1alpha1.InvocationResult
@@ -845,6 +873,17 @@ export declare const EvaluationService: GenService<{
     methodKind: "server_streaming";
     input: typeof EvaluateTracesRequestSchema;
     output: typeof EvaluateTracesResponseSchema;
+  },
+  /**
+   * Checks evaluation parameters as EvaluateTraces does, without evaluating, and returns its INVALID_ARGUMENT
+   * message. Only a run checks metric names, credential refs, code evaluator files and eval set rubrics.
+   *
+   * @generated from rpc agentevals.api.v1alpha1.EvaluationService.ValidateEvalParams
+   */
+  validateEvalParams: {
+    methodKind: "unary";
+    input: typeof ValidateEvalParamsRequestSchema;
+    output: typeof ValidateEvalParamsResponseSchema;
   },
 }>;
 

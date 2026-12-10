@@ -826,6 +826,86 @@ func (x *EvalParams) GetGroupBy() GroupBy {
 	return GroupBy_GROUP_BY_UNSPECIFIED
 }
 
+type ValidateEvalParamsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Params        *EvalParams            `protobuf:"bytes,1,opt,name=params,proto3" json:"params,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateEvalParamsRequest) Reset() {
+	*x = ValidateEvalParamsRequest{}
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateEvalParamsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateEvalParamsRequest) ProtoMessage() {}
+
+func (x *ValidateEvalParamsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateEvalParamsRequest.ProtoReflect.Descriptor instead.
+func (*ValidateEvalParamsRequest) Descriptor() ([]byte, []int) {
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ValidateEvalParamsRequest) GetParams() *EvalParams {
+	if x != nil {
+		return x.Params
+	}
+	return nil
+}
+
+type ValidateEvalParamsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateEvalParamsResponse) Reset() {
+	*x = ValidateEvalParamsResponse{}
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateEvalParamsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateEvalParamsResponse) ProtoMessage() {}
+
+func (x *ValidateEvalParamsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateEvalParamsResponse.ProtoReflect.Descriptor instead.
+func (*ValidateEvalParamsResponse) Descriptor() ([]byte, []int) {
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{10}
+}
+
 // A metric's result for one turn.
 type InvocationResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -838,7 +918,7 @@ type InvocationResult struct {
 
 func (x *InvocationResult) Reset() {
 	*x = InvocationResult{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[9]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -850,7 +930,7 @@ func (x *InvocationResult) String() string {
 func (*InvocationResult) ProtoMessage() {}
 
 func (x *InvocationResult) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[9]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -863,7 +943,7 @@ func (x *InvocationResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvocationResult.ProtoReflect.Descriptor instead.
 func (*InvocationResult) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{9}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *InvocationResult) GetScore() float64 {
@@ -899,7 +979,7 @@ type MetricResult struct {
 
 func (x *MetricResult) Reset() {
 	*x = MetricResult{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[10]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -911,7 +991,7 @@ func (x *MetricResult) String() string {
 func (*MetricResult) ProtoMessage() {}
 
 func (x *MetricResult) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[10]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -924,7 +1004,7 @@ func (x *MetricResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricResult.ProtoReflect.Descriptor instead.
 func (*MetricResult) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{10}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *MetricResult) GetMetricName() string {
@@ -998,7 +1078,7 @@ type TurnRef struct {
 
 func (x *TurnRef) Reset() {
 	*x = TurnRef{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[11]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1010,7 +1090,7 @@ func (x *TurnRef) String() string {
 func (*TurnRef) ProtoMessage() {}
 
 func (x *TurnRef) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[11]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1023,7 +1103,7 @@ func (x *TurnRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnRef.ProtoReflect.Descriptor instead.
 func (*TurnRef) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{11}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TurnRef) GetTraceId() string {
@@ -1083,7 +1163,7 @@ type TraceResult struct {
 
 func (x *TraceResult) Reset() {
 	*x = TraceResult{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[12]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1095,7 +1175,7 @@ func (x *TraceResult) String() string {
 func (*TraceResult) ProtoMessage() {}
 
 func (x *TraceResult) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[12]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1108,7 +1188,7 @@ func (x *TraceResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraceResult.ProtoReflect.Descriptor instead.
 func (*TraceResult) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{12}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TraceResult) GetTraceId() string {
@@ -1215,7 +1295,7 @@ type RunResult struct {
 
 func (x *RunResult) Reset() {
 	*x = RunResult{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[13]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1227,7 +1307,7 @@ func (x *RunResult) String() string {
 func (*RunResult) ProtoMessage() {}
 
 func (x *RunResult) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[13]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1240,7 +1320,7 @@ func (x *RunResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunResult.ProtoReflect.Descriptor instead.
 func (*RunResult) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{13}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RunResult) GetTraceResults() []*TraceResult {
@@ -1295,7 +1375,7 @@ type EvaluateTracesRequest struct {
 
 func (x *EvaluateTracesRequest) Reset() {
 	*x = EvaluateTracesRequest{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[14]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1307,7 +1387,7 @@ func (x *EvaluateTracesRequest) String() string {
 func (*EvaluateTracesRequest) ProtoMessage() {}
 
 func (x *EvaluateTracesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[14]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1320,7 +1400,7 @@ func (x *EvaluateTracesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluateTracesRequest.ProtoReflect.Descriptor instead.
 func (*EvaluateTracesRequest) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{14}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *EvaluateTracesRequest) GetTraces() *TraceInput {
@@ -1387,7 +1467,7 @@ type EvaluationProgress struct {
 
 func (x *EvaluationProgress) Reset() {
 	*x = EvaluationProgress{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[15]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1399,7 +1479,7 @@ func (x *EvaluationProgress) String() string {
 func (*EvaluationProgress) ProtoMessage() {}
 
 func (x *EvaluationProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[15]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1412,7 +1492,7 @@ func (x *EvaluationProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluationProgress.ProtoReflect.Descriptor instead.
 func (*EvaluationProgress) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{15}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EvaluationProgress) GetMessage() string {
@@ -1435,7 +1515,7 @@ type GroupPerformance struct {
 
 func (x *GroupPerformance) Reset() {
 	*x = GroupPerformance{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[16]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1447,7 +1527,7 @@ func (x *GroupPerformance) String() string {
 func (*GroupPerformance) ProtoMessage() {}
 
 func (x *GroupPerformance) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[16]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1460,7 +1540,7 @@ func (x *GroupPerformance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupPerformance.ProtoReflect.Descriptor instead.
 func (*GroupPerformance) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{16}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GroupPerformance) GetTraceId() string {
@@ -1499,7 +1579,7 @@ type EvaluateTracesResponse struct {
 
 func (x *EvaluateTracesResponse) Reset() {
 	*x = EvaluateTracesResponse{}
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[17]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1511,7 +1591,7 @@ func (x *EvaluateTracesResponse) String() string {
 func (*EvaluateTracesResponse) ProtoMessage() {}
 
 func (x *EvaluateTracesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[17]
+	mi := &file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1524,7 +1604,7 @@ func (x *EvaluateTracesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluateTracesResponse.ProtoReflect.Descriptor instead.
 func (*EvaluateTracesResponse) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{17}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *EvaluateTracesResponse) GetEvent() isEvaluateTracesResponse_Event {
@@ -1668,7 +1748,10 @@ const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"\x14max_concurrent_evals\x18\x03 \x01(\x05H\x01R\x12maxConcurrentEvals\x88\x01\x01\x12;\n" +
 	"\bgroup_by\x18\x04 \x01(\x0e2 .agentevals.api.v1alpha1.GroupByR\agroupByB\x18\n" +
 	"\x16_max_concurrent_tracesB\x17\n" +
-	"\x15_max_concurrent_evals\"t\n" +
+	"\x15_max_concurrent_evals\"X\n" +
+	"\x19ValidateEvalParamsRequest\x12;\n" +
+	"\x06params\x18\x01 \x01(\v2#.agentevals.api.v1alpha1.EvalParamsR\x06params\"\x1c\n" +
+	"\x1aValidateEvalParamsResponse\"t\n" +
 	"\x10InvocationResult\x12\x19\n" +
 	"\x05score\x18\x01 \x01(\x01H\x00R\x05score\x88\x01\x01\x12;\n" +
 	"\x06status\x18\x02 \x01(\x0e2#.agentevals.api.v1alpha1.EvalStatusR\x06statusB\b\n" +
@@ -1752,10 +1835,11 @@ const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"\x12EVAL_STATUS_PASSED\x10\x01\x12\x16\n" +
 	"\x12EVAL_STATUS_FAILED\x10\x02\x12\x1d\n" +
 	"\x19EVAL_STATUS_NOT_EVALUATED\x10\x03\x12\x1d\n" +
-	"\x19EVAL_STATUS_INFORMATIONAL\x10\x042\xf2\x01\n" +
+	"\x19EVAL_STATUS_INFORMATIONAL\x10\x042\xf1\x02\n" +
 	"\x11EvaluationService\x12h\n" +
 	"\vListMetrics\x12+.agentevals.api.v1alpha1.ListMetricsRequest\x1a,.agentevals.api.v1alpha1.ListMetricsResponse\x12s\n" +
-	"\x0eEvaluateTraces\x12..agentevals.api.v1alpha1.EvaluateTracesRequest\x1a/.agentevals.api.v1alpha1.EvaluateTracesResponse0\x01BQZOgithub.com/agentevals-dev/agentevals/gen/go/agentevals/api/v1alpha1;apiv1alpha1b\x06proto3"
+	"\x0eEvaluateTraces\x12..agentevals.api.v1alpha1.EvaluateTracesRequest\x1a/.agentevals.api.v1alpha1.EvaluateTracesResponse0\x01\x12}\n" +
+	"\x12ValidateEvalParams\x122.agentevals.api.v1alpha1.ValidateEvalParamsRequest\x1a3.agentevals.api.v1alpha1.ValidateEvalParamsResponseBQZOgithub.com/agentevals-dev/agentevals/gen/go/agentevals/api/v1alpha1;apiv1alpha1b\x06proto3"
 
 var (
 	file_agentevals_api_v1alpha1_evaluation_proto_rawDescOnce sync.Once
@@ -1770,73 +1854,78 @@ func file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP() []byte {
 }
 
 var file_agentevals_api_v1alpha1_evaluation_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_agentevals_api_v1alpha1_evaluation_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_agentevals_api_v1alpha1_evaluation_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_agentevals_api_v1alpha1_evaluation_proto_goTypes = []any{
-	(TrajectoryMatchType)(0),       // 0: agentevals.api.v1alpha1.TrajectoryMatchType
-	(EvalStatus)(0),                // 1: agentevals.api.v1alpha1.EvalStatus
-	(*ListMetricsRequest)(nil),     // 2: agentevals.api.v1alpha1.ListMetricsRequest
-	(*Metric)(nil),                 // 3: agentevals.api.v1alpha1.Metric
-	(*ListMetricsResponse)(nil),    // 4: agentevals.api.v1alpha1.ListMetricsResponse
-	(*BuiltinEvaluator)(nil),       // 5: agentevals.api.v1alpha1.BuiltinEvaluator
-	(*Rubric)(nil),                 // 6: agentevals.api.v1alpha1.Rubric
-	(*CodeEvaluator)(nil),          // 7: agentevals.api.v1alpha1.CodeEvaluator
-	(*RemoteEvaluator)(nil),        // 8: agentevals.api.v1alpha1.RemoteEvaluator
-	(*Evaluator)(nil),              // 9: agentevals.api.v1alpha1.Evaluator
-	(*EvalParams)(nil),             // 10: agentevals.api.v1alpha1.EvalParams
-	(*InvocationResult)(nil),       // 11: agentevals.api.v1alpha1.InvocationResult
-	(*MetricResult)(nil),           // 12: agentevals.api.v1alpha1.MetricResult
-	(*TurnRef)(nil),                // 13: agentevals.api.v1alpha1.TurnRef
-	(*TraceResult)(nil),            // 14: agentevals.api.v1alpha1.TraceResult
-	(*RunResult)(nil),              // 15: agentevals.api.v1alpha1.RunResult
-	(*EvaluateTracesRequest)(nil),  // 16: agentevals.api.v1alpha1.EvaluateTracesRequest
-	(*EvaluationProgress)(nil),     // 17: agentevals.api.v1alpha1.EvaluationProgress
-	(*GroupPerformance)(nil),       // 18: agentevals.api.v1alpha1.GroupPerformance
-	(*EvaluateTracesResponse)(nil), // 19: agentevals.api.v1alpha1.EvaluateTracesResponse
-	nil,                            // 20: agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry
-	(*structpb.Struct)(nil),        // 21: google.protobuf.Struct
-	(GroupBy)(0),                   // 22: agentevals.api.v1alpha1.GroupBy
-	(*TraceInput)(nil),             // 23: agentevals.api.v1alpha1.TraceInput
+	(TrajectoryMatchType)(0),           // 0: agentevals.api.v1alpha1.TrajectoryMatchType
+	(EvalStatus)(0),                    // 1: agentevals.api.v1alpha1.EvalStatus
+	(*ListMetricsRequest)(nil),         // 2: agentevals.api.v1alpha1.ListMetricsRequest
+	(*Metric)(nil),                     // 3: agentevals.api.v1alpha1.Metric
+	(*ListMetricsResponse)(nil),        // 4: agentevals.api.v1alpha1.ListMetricsResponse
+	(*BuiltinEvaluator)(nil),           // 5: agentevals.api.v1alpha1.BuiltinEvaluator
+	(*Rubric)(nil),                     // 6: agentevals.api.v1alpha1.Rubric
+	(*CodeEvaluator)(nil),              // 7: agentevals.api.v1alpha1.CodeEvaluator
+	(*RemoteEvaluator)(nil),            // 8: agentevals.api.v1alpha1.RemoteEvaluator
+	(*Evaluator)(nil),                  // 9: agentevals.api.v1alpha1.Evaluator
+	(*EvalParams)(nil),                 // 10: agentevals.api.v1alpha1.EvalParams
+	(*ValidateEvalParamsRequest)(nil),  // 11: agentevals.api.v1alpha1.ValidateEvalParamsRequest
+	(*ValidateEvalParamsResponse)(nil), // 12: agentevals.api.v1alpha1.ValidateEvalParamsResponse
+	(*InvocationResult)(nil),           // 13: agentevals.api.v1alpha1.InvocationResult
+	(*MetricResult)(nil),               // 14: agentevals.api.v1alpha1.MetricResult
+	(*TurnRef)(nil),                    // 15: agentevals.api.v1alpha1.TurnRef
+	(*TraceResult)(nil),                // 16: agentevals.api.v1alpha1.TraceResult
+	(*RunResult)(nil),                  // 17: agentevals.api.v1alpha1.RunResult
+	(*EvaluateTracesRequest)(nil),      // 18: agentevals.api.v1alpha1.EvaluateTracesRequest
+	(*EvaluationProgress)(nil),         // 19: agentevals.api.v1alpha1.EvaluationProgress
+	(*GroupPerformance)(nil),           // 20: agentevals.api.v1alpha1.GroupPerformance
+	(*EvaluateTracesResponse)(nil),     // 21: agentevals.api.v1alpha1.EvaluateTracesResponse
+	nil,                                // 22: agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry
+	(*structpb.Struct)(nil),            // 23: google.protobuf.Struct
+	(GroupBy)(0),                       // 24: agentevals.api.v1alpha1.GroupBy
+	(*TraceInput)(nil),                 // 25: agentevals.api.v1alpha1.TraceInput
 }
 var file_agentevals_api_v1alpha1_evaluation_proto_depIdxs = []int32{
 	3,  // 0: agentevals.api.v1alpha1.ListMetricsResponse.metrics:type_name -> agentevals.api.v1alpha1.Metric
 	0,  // 1: agentevals.api.v1alpha1.BuiltinEvaluator.trajectory_match_type:type_name -> agentevals.api.v1alpha1.TrajectoryMatchType
 	6,  // 2: agentevals.api.v1alpha1.BuiltinEvaluator.rubrics:type_name -> agentevals.api.v1alpha1.Rubric
-	21, // 3: agentevals.api.v1alpha1.CodeEvaluator.config:type_name -> google.protobuf.Struct
-	21, // 4: agentevals.api.v1alpha1.RemoteEvaluator.config:type_name -> google.protobuf.Struct
+	23, // 3: agentevals.api.v1alpha1.CodeEvaluator.config:type_name -> google.protobuf.Struct
+	23, // 4: agentevals.api.v1alpha1.RemoteEvaluator.config:type_name -> google.protobuf.Struct
 	5,  // 5: agentevals.api.v1alpha1.Evaluator.builtin:type_name -> agentevals.api.v1alpha1.BuiltinEvaluator
 	7,  // 6: agentevals.api.v1alpha1.Evaluator.code:type_name -> agentevals.api.v1alpha1.CodeEvaluator
 	8,  // 7: agentevals.api.v1alpha1.Evaluator.remote:type_name -> agentevals.api.v1alpha1.RemoteEvaluator
 	9,  // 8: agentevals.api.v1alpha1.EvalParams.evaluators:type_name -> agentevals.api.v1alpha1.Evaluator
-	22, // 9: agentevals.api.v1alpha1.EvalParams.group_by:type_name -> agentevals.api.v1alpha1.GroupBy
-	1,  // 10: agentevals.api.v1alpha1.InvocationResult.status:type_name -> agentevals.api.v1alpha1.EvalStatus
-	1,  // 11: agentevals.api.v1alpha1.MetricResult.eval_status:type_name -> agentevals.api.v1alpha1.EvalStatus
-	11, // 12: agentevals.api.v1alpha1.MetricResult.per_invocation:type_name -> agentevals.api.v1alpha1.InvocationResult
-	21, // 13: agentevals.api.v1alpha1.MetricResult.details:type_name -> google.protobuf.Struct
-	12, // 14: agentevals.api.v1alpha1.TraceResult.metric_results:type_name -> agentevals.api.v1alpha1.MetricResult
-	21, // 15: agentevals.api.v1alpha1.TraceResult.performance_metrics:type_name -> google.protobuf.Struct
-	13, // 16: agentevals.api.v1alpha1.TraceResult.turn_refs:type_name -> agentevals.api.v1alpha1.TurnRef
-	14, // 17: agentevals.api.v1alpha1.RunResult.trace_results:type_name -> agentevals.api.v1alpha1.TraceResult
-	21, // 18: agentevals.api.v1alpha1.RunResult.performance_metrics:type_name -> google.protobuf.Struct
-	23, // 19: agentevals.api.v1alpha1.EvaluateTracesRequest.traces:type_name -> agentevals.api.v1alpha1.TraceInput
-	21, // 20: agentevals.api.v1alpha1.EvaluateTracesRequest.adk_eval_set:type_name -> google.protobuf.Struct
-	10, // 21: agentevals.api.v1alpha1.EvaluateTracesRequest.params:type_name -> agentevals.api.v1alpha1.EvalParams
-	20, // 22: agentevals.api.v1alpha1.EvaluateTracesRequest.credential_refs:type_name -> agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry
-	21, // 23: agentevals.api.v1alpha1.GroupPerformance.performance_metrics:type_name -> google.protobuf.Struct
-	21, // 24: agentevals.api.v1alpha1.GroupPerformance.trace_metadata:type_name -> google.protobuf.Struct
-	17, // 25: agentevals.api.v1alpha1.EvaluateTracesResponse.progress:type_name -> agentevals.api.v1alpha1.EvaluationProgress
-	18, // 26: agentevals.api.v1alpha1.EvaluateTracesResponse.performance:type_name -> agentevals.api.v1alpha1.GroupPerformance
-	14, // 27: agentevals.api.v1alpha1.EvaluateTracesResponse.trace_result:type_name -> agentevals.api.v1alpha1.TraceResult
-	15, // 28: agentevals.api.v1alpha1.EvaluateTracesResponse.done:type_name -> agentevals.api.v1alpha1.RunResult
-	21, // 29: agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry.value:type_name -> google.protobuf.Struct
-	2,  // 30: agentevals.api.v1alpha1.EvaluationService.ListMetrics:input_type -> agentevals.api.v1alpha1.ListMetricsRequest
-	16, // 31: agentevals.api.v1alpha1.EvaluationService.EvaluateTraces:input_type -> agentevals.api.v1alpha1.EvaluateTracesRequest
-	4,  // 32: agentevals.api.v1alpha1.EvaluationService.ListMetrics:output_type -> agentevals.api.v1alpha1.ListMetricsResponse
-	19, // 33: agentevals.api.v1alpha1.EvaluationService.EvaluateTraces:output_type -> agentevals.api.v1alpha1.EvaluateTracesResponse
-	32, // [32:34] is the sub-list for method output_type
-	30, // [30:32] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	24, // 9: agentevals.api.v1alpha1.EvalParams.group_by:type_name -> agentevals.api.v1alpha1.GroupBy
+	10, // 10: agentevals.api.v1alpha1.ValidateEvalParamsRequest.params:type_name -> agentevals.api.v1alpha1.EvalParams
+	1,  // 11: agentevals.api.v1alpha1.InvocationResult.status:type_name -> agentevals.api.v1alpha1.EvalStatus
+	1,  // 12: agentevals.api.v1alpha1.MetricResult.eval_status:type_name -> agentevals.api.v1alpha1.EvalStatus
+	13, // 13: agentevals.api.v1alpha1.MetricResult.per_invocation:type_name -> agentevals.api.v1alpha1.InvocationResult
+	23, // 14: agentevals.api.v1alpha1.MetricResult.details:type_name -> google.protobuf.Struct
+	14, // 15: agentevals.api.v1alpha1.TraceResult.metric_results:type_name -> agentevals.api.v1alpha1.MetricResult
+	23, // 16: agentevals.api.v1alpha1.TraceResult.performance_metrics:type_name -> google.protobuf.Struct
+	15, // 17: agentevals.api.v1alpha1.TraceResult.turn_refs:type_name -> agentevals.api.v1alpha1.TurnRef
+	16, // 18: agentevals.api.v1alpha1.RunResult.trace_results:type_name -> agentevals.api.v1alpha1.TraceResult
+	23, // 19: agentevals.api.v1alpha1.RunResult.performance_metrics:type_name -> google.protobuf.Struct
+	25, // 20: agentevals.api.v1alpha1.EvaluateTracesRequest.traces:type_name -> agentevals.api.v1alpha1.TraceInput
+	23, // 21: agentevals.api.v1alpha1.EvaluateTracesRequest.adk_eval_set:type_name -> google.protobuf.Struct
+	10, // 22: agentevals.api.v1alpha1.EvaluateTracesRequest.params:type_name -> agentevals.api.v1alpha1.EvalParams
+	22, // 23: agentevals.api.v1alpha1.EvaluateTracesRequest.credential_refs:type_name -> agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry
+	23, // 24: agentevals.api.v1alpha1.GroupPerformance.performance_metrics:type_name -> google.protobuf.Struct
+	23, // 25: agentevals.api.v1alpha1.GroupPerformance.trace_metadata:type_name -> google.protobuf.Struct
+	19, // 26: agentevals.api.v1alpha1.EvaluateTracesResponse.progress:type_name -> agentevals.api.v1alpha1.EvaluationProgress
+	20, // 27: agentevals.api.v1alpha1.EvaluateTracesResponse.performance:type_name -> agentevals.api.v1alpha1.GroupPerformance
+	16, // 28: agentevals.api.v1alpha1.EvaluateTracesResponse.trace_result:type_name -> agentevals.api.v1alpha1.TraceResult
+	17, // 29: agentevals.api.v1alpha1.EvaluateTracesResponse.done:type_name -> agentevals.api.v1alpha1.RunResult
+	23, // 30: agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry.value:type_name -> google.protobuf.Struct
+	2,  // 31: agentevals.api.v1alpha1.EvaluationService.ListMetrics:input_type -> agentevals.api.v1alpha1.ListMetricsRequest
+	18, // 32: agentevals.api.v1alpha1.EvaluationService.EvaluateTraces:input_type -> agentevals.api.v1alpha1.EvaluateTracesRequest
+	11, // 33: agentevals.api.v1alpha1.EvaluationService.ValidateEvalParams:input_type -> agentevals.api.v1alpha1.ValidateEvalParamsRequest
+	4,  // 34: agentevals.api.v1alpha1.EvaluationService.ListMetrics:output_type -> agentevals.api.v1alpha1.ListMetricsResponse
+	21, // 35: agentevals.api.v1alpha1.EvaluationService.EvaluateTraces:output_type -> agentevals.api.v1alpha1.EvaluateTracesResponse
+	12, // 36: agentevals.api.v1alpha1.EvaluationService.ValidateEvalParams:output_type -> agentevals.api.v1alpha1.ValidateEvalParamsResponse
+	34, // [34:37] is the sub-list for method output_type
+	31, // [31:34] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_agentevals_api_v1alpha1_evaluation_proto_init() }
@@ -1854,12 +1943,12 @@ func file_agentevals_api_v1alpha1_evaluation_proto_init() {
 		(*Evaluator_Remote)(nil),
 	}
 	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[8].OneofWrappers = []any{}
-	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[9].OneofWrappers = []any{}
-	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[10].OneofWrappers = []any{}
-	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[14].OneofWrappers = []any{
+	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[11].OneofWrappers = []any{}
+	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[12].OneofWrappers = []any{}
+	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[16].OneofWrappers = []any{
 		(*EvaluateTracesRequest_AdkEvalSet)(nil),
 	}
-	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[17].OneofWrappers = []any{
+	file_agentevals_api_v1alpha1_evaluation_proto_msgTypes[19].OneofWrappers = []any{
 		(*EvaluateTracesResponse_Progress)(nil),
 		(*EvaluateTracesResponse_Performance)(nil),
 		(*EvaluateTracesResponse_TraceResult)(nil),
@@ -1871,7 +1960,7 @@ func file_agentevals_api_v1alpha1_evaluation_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agentevals_api_v1alpha1_evaluation_proto_rawDesc), len(file_agentevals_api_v1alpha1_evaluation_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   19,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -145,6 +145,16 @@ class EvalParams(_message.Message):
     group_by: _common_pb2.GroupBy
     def __init__(self, evaluators: _Optional[_Iterable[_Union[Evaluator, _Mapping]]] = ..., max_concurrent_traces: _Optional[int] = ..., max_concurrent_evals: _Optional[int] = ..., group_by: _Optional[_Union[_common_pb2.GroupBy, str]] = ...) -> None: ...
 
+class ValidateEvalParamsRequest(_message.Message):
+    __slots__ = ("params",)
+    PARAMS_FIELD_NUMBER: _ClassVar[int]
+    params: EvalParams
+    def __init__(self, params: _Optional[_Union[EvalParams, _Mapping]] = ...) -> None: ...
+
+class ValidateEvalParamsResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class InvocationResult(_message.Message):
     __slots__ = ("score", "status")
     SCORE_FIELD_NUMBER: _ClassVar[int]
