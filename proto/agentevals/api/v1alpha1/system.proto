@@ -46,14 +46,6 @@ message JudgeKeys {
   bool openai = 3;
 }
 
-// Limits on the rubrics of a rubric metric. Lengths count Unicode code points.
-message RubricLimits {
-  // Per evaluator, and per judged invocation after adding eval set rubrics of the metric's type.
-  int32 max_rubrics = 1;
-  int32 max_text_length = 2;
-  int32 max_id_length = 3;
-}
-
 message GetConfigResponse {
   Ports ports = 1;
   LiveLimits live_limits = 2;
@@ -62,5 +54,4 @@ message GetConfigResponse {
   // Whether evaluation results are emitted as gen_ai.evaluation.result events.
   bool evaluation_events_enabled = 4;
   JudgeKeys judge_keys = 5;
-  RubricLimits rubric_limits = 6;
 }

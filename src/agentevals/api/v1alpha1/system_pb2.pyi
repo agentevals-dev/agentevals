@@ -64,28 +64,16 @@ class JudgeKeys(_message.Message):
     openai: bool
     def __init__(self, google: _Optional[bool] = ..., anthropic: _Optional[bool] = ..., openai: _Optional[bool] = ...) -> None: ...
 
-class RubricLimits(_message.Message):
-    __slots__ = ("max_rubrics", "max_text_length", "max_id_length")
-    MAX_RUBRICS_FIELD_NUMBER: _ClassVar[int]
-    MAX_TEXT_LENGTH_FIELD_NUMBER: _ClassVar[int]
-    MAX_ID_LENGTH_FIELD_NUMBER: _ClassVar[int]
-    max_rubrics: int
-    max_text_length: int
-    max_id_length: int
-    def __init__(self, max_rubrics: _Optional[int] = ..., max_text_length: _Optional[int] = ..., max_id_length: _Optional[int] = ...) -> None: ...
-
 class GetConfigResponse(_message.Message):
-    __slots__ = ("ports", "live_limits", "runs_enabled", "evaluation_events_enabled", "judge_keys", "rubric_limits")
+    __slots__ = ("ports", "live_limits", "runs_enabled", "evaluation_events_enabled", "judge_keys")
     PORTS_FIELD_NUMBER: _ClassVar[int]
     LIVE_LIMITS_FIELD_NUMBER: _ClassVar[int]
     RUNS_ENABLED_FIELD_NUMBER: _ClassVar[int]
     EVALUATION_EVENTS_ENABLED_FIELD_NUMBER: _ClassVar[int]
     JUDGE_KEYS_FIELD_NUMBER: _ClassVar[int]
-    RUBRIC_LIMITS_FIELD_NUMBER: _ClassVar[int]
     ports: Ports
     live_limits: LiveLimits
     runs_enabled: bool
     evaluation_events_enabled: bool
     judge_keys: JudgeKeys
-    rubric_limits: RubricLimits
-    def __init__(self, ports: _Optional[_Union[Ports, _Mapping]] = ..., live_limits: _Optional[_Union[LiveLimits, _Mapping]] = ..., runs_enabled: _Optional[bool] = ..., evaluation_events_enabled: _Optional[bool] = ..., judge_keys: _Optional[_Union[JudgeKeys, _Mapping]] = ..., rubric_limits: _Optional[_Union[RubricLimits, _Mapping]] = ...) -> None: ...
+    def __init__(self, ports: _Optional[_Union[Ports, _Mapping]] = ..., live_limits: _Optional[_Union[LiveLimits, _Mapping]] = ..., runs_enabled: _Optional[bool] = ..., evaluation_events_enabled: _Optional[bool] = ..., judge_keys: _Optional[_Union[JudgeKeys, _Mapping]] = ...) -> None: ...

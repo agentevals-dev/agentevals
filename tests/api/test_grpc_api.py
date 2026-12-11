@@ -382,6 +382,33 @@ class TestEvaluation:
             evaluation_pb2.ListMetricsRequest()
         )
         assert [m.name for m in response.metrics] == [m.name for m in metric_catalog()]
+        assert (
+            response.rubric_limits.max_rubrics,
+            response.rubric_limits.max_text_length,
+            response.rubric_limits.max_id_length,
+        ) == (MAX_RUBRICS_PER_INVOCATION, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRIC_ID_LENGTH)
+
+    async def test_validate_eval_params_returns_the_ids_it_assigns(self, channel):
+        builtin = evaluation_pb2.BuiltinEvaluator(
+            name="rubric_based_final_response_quality_v1",
+            rubrics=[evaluation_pb2.Rubric(id="french", text="a"), evaluation_pb2.Rubric(text="b")],
+        )
+        response = await evaluation_pb2_grpc.EvaluationServiceStub(channel).ValidateEvalParams(
+            evaluation_pb2.ValidateEvalParamsRequest(
+                params=evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator(builtin=builtin)])
+            )
+        )
+        rubrics = response.params.evaluators[0].builtin.rubrics
+        assert [(r.id, r.text) for r in rubrics] == [("french", "a"), ("rubric_1", "b")]
+
+    async def test_validate_eval_params_accepts_a_missing_code_evaluator_file(self, channel, tmp_path):
+        missing = tmp_path / "missing.py"
+        params = evaluation_pb2.EvalParams(
+            evaluators=[evaluation_pb2.Evaluator(code=evaluation_pb2.CodeEvaluator(name="c", path=str(missing)))]
+        )
+        await evaluation_pb2_grpc.EvaluationServiceStub(channel).ValidateEvalParams(
+            evaluation_pb2.ValidateEvalParamsRequest(params=params)
+        )
 
     async def test_validate_eval_params_accepts_a_valid_config(self, channel):
         await evaluation_pb2_grpc.EvaluationServiceStub(channel).ValidateEvalParams(
@@ -837,11 +864,6 @@ class TestSystem:
         assert response.live_limits.max_sessions == limits.max_sessions
         assert response.live_limits.idle_timeout.ToTimedelta() == timedelta(seconds=limits.idle_timeout_seconds)
         assert response.runs_enabled is True
-        assert (
-            response.rubric_limits.max_rubrics,
-            response.rubric_limits.max_text_length,
-            response.rubric_limits.max_id_length,
-        ) == (MAX_RUBRICS_PER_INVOCATION, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRIC_ID_LENGTH)
         assert (response.judge_keys.openai, response.judge_keys.google, response.judge_keys.anthropic) == (
             True,
             False,

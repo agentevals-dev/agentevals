@@ -369,68 +369,6 @@ func (x *JudgeKeys) GetOpenai() bool {
 	return false
 }
 
-// Limits on the rubrics of a rubric metric. Lengths count Unicode code points.
-type RubricLimits struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Per evaluator, and per judged invocation after adding eval set rubrics of the metric's type.
-	MaxRubrics    int32 `protobuf:"varint,1,opt,name=max_rubrics,json=maxRubrics,proto3" json:"max_rubrics,omitempty"`
-	MaxTextLength int32 `protobuf:"varint,2,opt,name=max_text_length,json=maxTextLength,proto3" json:"max_text_length,omitempty"`
-	MaxIdLength   int32 `protobuf:"varint,3,opt,name=max_id_length,json=maxIdLength,proto3" json:"max_id_length,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RubricLimits) Reset() {
-	*x = RubricLimits{}
-	mi := &file_agentevals_api_v1alpha1_system_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RubricLimits) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RubricLimits) ProtoMessage() {}
-
-func (x *RubricLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_system_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RubricLimits.ProtoReflect.Descriptor instead.
-func (*RubricLimits) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_system_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *RubricLimits) GetMaxRubrics() int32 {
-	if x != nil {
-		return x.MaxRubrics
-	}
-	return 0
-}
-
-func (x *RubricLimits) GetMaxTextLength() int32 {
-	if x != nil {
-		return x.MaxTextLength
-	}
-	return 0
-}
-
-func (x *RubricLimits) GetMaxIdLength() int32 {
-	if x != nil {
-		return x.MaxIdLength
-	}
-	return 0
-}
-
 type GetConfigResponse struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Ports      *Ports                 `protobuf:"bytes,1,opt,name=ports,proto3" json:"ports,omitempty"`
@@ -438,16 +376,15 @@ type GetConfigResponse struct {
 	// Whether run storage is configured, so RunService works.
 	RunsEnabled bool `protobuf:"varint,3,opt,name=runs_enabled,json=runsEnabled,proto3" json:"runs_enabled,omitempty"`
 	// Whether evaluation results are emitted as gen_ai.evaluation.result events.
-	EvaluationEventsEnabled bool          `protobuf:"varint,4,opt,name=evaluation_events_enabled,json=evaluationEventsEnabled,proto3" json:"evaluation_events_enabled,omitempty"`
-	JudgeKeys               *JudgeKeys    `protobuf:"bytes,5,opt,name=judge_keys,json=judgeKeys,proto3" json:"judge_keys,omitempty"`
-	RubricLimits            *RubricLimits `protobuf:"bytes,6,opt,name=rubric_limits,json=rubricLimits,proto3" json:"rubric_limits,omitempty"`
+	EvaluationEventsEnabled bool       `protobuf:"varint,4,opt,name=evaluation_events_enabled,json=evaluationEventsEnabled,proto3" json:"evaluation_events_enabled,omitempty"`
+	JudgeKeys               *JudgeKeys `protobuf:"bytes,5,opt,name=judge_keys,json=judgeKeys,proto3" json:"judge_keys,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
 
 func (x *GetConfigResponse) Reset() {
 	*x = GetConfigResponse{}
-	mi := &file_agentevals_api_v1alpha1_system_proto_msgTypes[7]
+	mi := &file_agentevals_api_v1alpha1_system_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -459,7 +396,7 @@ func (x *GetConfigResponse) String() string {
 func (*GetConfigResponse) ProtoMessage() {}
 
 func (x *GetConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agentevals_api_v1alpha1_system_proto_msgTypes[7]
+	mi := &file_agentevals_api_v1alpha1_system_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -472,7 +409,7 @@ func (x *GetConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConfigResponse.ProtoReflect.Descriptor instead.
 func (*GetConfigResponse) Descriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_system_proto_rawDescGZIP(), []int{7}
+	return file_agentevals_api_v1alpha1_system_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetConfigResponse) GetPorts() *Ports {
@@ -510,13 +447,6 @@ func (x *GetConfigResponse) GetJudgeKeys() *JudgeKeys {
 	return nil
 }
 
-func (x *GetConfigResponse) GetRubricLimits() *RubricLimits {
-	if x != nil {
-		return x.RubricLimits
-	}
-	return nil
-}
-
 var File_agentevals_api_v1alpha1_system_proto protoreflect.FileDescriptor
 
 const file_agentevals_api_v1alpha1_system_proto_rawDesc = "" +
@@ -545,12 +475,7 @@ const file_agentevals_api_v1alpha1_system_proto_rawDesc = "" +
 	"\tJudgeKeys\x12\x16\n" +
 	"\x06google\x18\x01 \x01(\bR\x06google\x12\x1c\n" +
 	"\tanthropic\x18\x02 \x01(\bR\tanthropic\x12\x16\n" +
-	"\x06openai\x18\x03 \x01(\bR\x06openai\"{\n" +
-	"\fRubricLimits\x12\x1f\n" +
-	"\vmax_rubrics\x18\x01 \x01(\x05R\n" +
-	"maxRubrics\x12&\n" +
-	"\x0fmax_text_length\x18\x02 \x01(\x05R\rmaxTextLength\x12\"\n" +
-	"\rmax_id_length\x18\x03 \x01(\x05R\vmaxIdLength\"\xfd\x02\n" +
+	"\x06openai\x18\x03 \x01(\bR\x06openai\"\xb1\x02\n" +
 	"\x11GetConfigResponse\x124\n" +
 	"\x05ports\x18\x01 \x01(\v2\x1e.agentevals.api.v1alpha1.PortsR\x05ports\x12D\n" +
 	"\vlive_limits\x18\x02 \x01(\v2#.agentevals.api.v1alpha1.LiveLimitsR\n" +
@@ -558,8 +483,7 @@ const file_agentevals_api_v1alpha1_system_proto_rawDesc = "" +
 	"\fruns_enabled\x18\x03 \x01(\bR\vrunsEnabled\x12:\n" +
 	"\x19evaluation_events_enabled\x18\x04 \x01(\bR\x17evaluationEventsEnabled\x12A\n" +
 	"\n" +
-	"judge_keys\x18\x05 \x01(\v2\".agentevals.api.v1alpha1.JudgeKeysR\tjudgeKeys\x12J\n" +
-	"\rrubric_limits\x18\x06 \x01(\v2%.agentevals.api.v1alpha1.RubricLimitsR\frubricLimits2\xda\x01\n" +
+	"judge_keys\x18\x05 \x01(\v2\".agentevals.api.v1alpha1.JudgeKeysR\tjudgeKeys2\xda\x01\n" +
 	"\rSystemService\x12e\n" +
 	"\n" +
 	"GetVersion\x12*.agentevals.api.v1alpha1.GetVersionRequest\x1a+.agentevals.api.v1alpha1.GetVersionResponse\x12b\n" +
@@ -577,7 +501,7 @@ func file_agentevals_api_v1alpha1_system_proto_rawDescGZIP() []byte {
 	return file_agentevals_api_v1alpha1_system_proto_rawDescData
 }
 
-var file_agentevals_api_v1alpha1_system_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_agentevals_api_v1alpha1_system_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_agentevals_api_v1alpha1_system_proto_goTypes = []any{
 	(*GetVersionRequest)(nil),   // 0: agentevals.api.v1alpha1.GetVersionRequest
 	(*GetVersionResponse)(nil),  // 1: agentevals.api.v1alpha1.GetVersionResponse
@@ -585,27 +509,25 @@ var file_agentevals_api_v1alpha1_system_proto_goTypes = []any{
 	(*Ports)(nil),               // 3: agentevals.api.v1alpha1.Ports
 	(*LiveLimits)(nil),          // 4: agentevals.api.v1alpha1.LiveLimits
 	(*JudgeKeys)(nil),           // 5: agentevals.api.v1alpha1.JudgeKeys
-	(*RubricLimits)(nil),        // 6: agentevals.api.v1alpha1.RubricLimits
-	(*GetConfigResponse)(nil),   // 7: agentevals.api.v1alpha1.GetConfigResponse
-	(*durationpb.Duration)(nil), // 8: google.protobuf.Duration
+	(*GetConfigResponse)(nil),   // 6: agentevals.api.v1alpha1.GetConfigResponse
+	(*durationpb.Duration)(nil), // 7: google.protobuf.Duration
 }
 var file_agentevals_api_v1alpha1_system_proto_depIdxs = []int32{
-	8, // 0: agentevals.api.v1alpha1.LiveLimits.completion_grace:type_name -> google.protobuf.Duration
-	8, // 1: agentevals.api.v1alpha1.LiveLimits.idle_timeout:type_name -> google.protobuf.Duration
-	8, // 2: agentevals.api.v1alpha1.LiveLimits.session_ttl:type_name -> google.protobuf.Duration
+	7, // 0: agentevals.api.v1alpha1.LiveLimits.completion_grace:type_name -> google.protobuf.Duration
+	7, // 1: agentevals.api.v1alpha1.LiveLimits.idle_timeout:type_name -> google.protobuf.Duration
+	7, // 2: agentevals.api.v1alpha1.LiveLimits.session_ttl:type_name -> google.protobuf.Duration
 	3, // 3: agentevals.api.v1alpha1.GetConfigResponse.ports:type_name -> agentevals.api.v1alpha1.Ports
 	4, // 4: agentevals.api.v1alpha1.GetConfigResponse.live_limits:type_name -> agentevals.api.v1alpha1.LiveLimits
 	5, // 5: agentevals.api.v1alpha1.GetConfigResponse.judge_keys:type_name -> agentevals.api.v1alpha1.JudgeKeys
-	6, // 6: agentevals.api.v1alpha1.GetConfigResponse.rubric_limits:type_name -> agentevals.api.v1alpha1.RubricLimits
-	0, // 7: agentevals.api.v1alpha1.SystemService.GetVersion:input_type -> agentevals.api.v1alpha1.GetVersionRequest
-	2, // 8: agentevals.api.v1alpha1.SystemService.GetConfig:input_type -> agentevals.api.v1alpha1.GetConfigRequest
-	1, // 9: agentevals.api.v1alpha1.SystemService.GetVersion:output_type -> agentevals.api.v1alpha1.GetVersionResponse
-	7, // 10: agentevals.api.v1alpha1.SystemService.GetConfig:output_type -> agentevals.api.v1alpha1.GetConfigResponse
-	9, // [9:11] is the sub-list for method output_type
-	7, // [7:9] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	0, // 6: agentevals.api.v1alpha1.SystemService.GetVersion:input_type -> agentevals.api.v1alpha1.GetVersionRequest
+	2, // 7: agentevals.api.v1alpha1.SystemService.GetConfig:input_type -> agentevals.api.v1alpha1.GetConfigRequest
+	1, // 8: agentevals.api.v1alpha1.SystemService.GetVersion:output_type -> agentevals.api.v1alpha1.GetVersionResponse
+	6, // 9: agentevals.api.v1alpha1.SystemService.GetConfig:output_type -> agentevals.api.v1alpha1.GetConfigResponse
+	8, // [8:10] is the sub-list for method output_type
+	6, // [6:8] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_agentevals_api_v1alpha1_system_proto_init() }
@@ -619,7 +541,7 @@ func file_agentevals_api_v1alpha1_system_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agentevals_api_v1alpha1_system_proto_rawDesc), len(file_agentevals_api_v1alpha1_system_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

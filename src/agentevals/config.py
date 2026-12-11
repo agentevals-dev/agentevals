@@ -277,6 +277,8 @@ class EvalParams(BaseModel):
 
     Used by ``run_evaluation_from_traces`` for programmatic / API-driven
     evaluation.  ``EvalRunConfig`` inherits from this and adds file I/O fields.
+
+    Every API checks params by validating this model. Put a new check here, so that save and run agree.
     """
 
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
