@@ -46,13 +46,11 @@ class TestInjection:
         evaluator = get_evaluator(
             build_eval_metric("rubric_based_final_response_quality_v1", "gemini-2.5-flash", 0.5, rubrics=["good?"])
         )
-        # Seeded only by injection: an un-injected judge builds its client lazily on
-        # first access, so the cache slot is absent until we replace it.
-        assert "api_client" not in evaluator._judge_model.__dict__
+        assert evaluator._judge_model.client is None
 
         _inject_judge_credential(evaluator, "gem-injected")
 
-        assert "api_client" in evaluator._judge_model.__dict__
+        assert evaluator._judge_model.api_client._api_client.api_key == "gem-injected"
 
     @pytest.mark.parametrize(
         ("base_url", "api_version", "want"),
@@ -98,12 +96,6 @@ class TestInjection:
         assert ("api_version" in args) is sent
         if sent:
             assert args["api_version"] == api_version
-
-    def test_litellm_judge_refuses_empty_api_version(self):
-        evaluator = _judge_evaluator("azure/judge-deploy")
-
-        with pytest.raises(ValueError, match="applies only to a Gemini judge"):
-            _inject_judge_credential(evaluator, "az-key", base_url="https://az.example.com", api_version="")
 
     def test_inject_is_noop_on_non_judge_evaluator(self, caplog):
         evaluator = get_evaluator(build_eval_metric("tool_trajectory_avg_score", None, 0.5))
@@ -189,4 +181,29 @@ def test_empty_judge_api_version_needs_a_base_url(base_url, ok):
         build()
     else:
         with pytest.raises(ValueError, match="needs a judge_base_url"):
+            build()
+
+
+@pytest.mark.parametrize(
+    ("judge_model", "ok"),
+    [
+        (None, True),
+        ("gemini-2.5-flash", True),
+        ("azure/judge-deploy", False),
+        ("openai/gpt-4o", False),
+        ("unknown-model", True),
+    ],
+)
+def test_empty_judge_api_version_is_gemini_only(judge_model, ok):
+    from agentevals.config import BuiltinMetricDef
+
+    def build():
+        return BuiltinMetricDef(
+            name="hallucinations_v1", judge_model=judge_model, judge_api_version="", judge_base_url="https://gw/v1"
+        )
+
+    if ok:
+        build()
+    else:
+        with pytest.raises(ValueError, match="applies only to a Gemini judge"):
             build()

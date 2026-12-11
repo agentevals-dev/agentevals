@@ -61,6 +61,17 @@ class RubricDef(BaseModel):
         return value
 
 
+def _routes_to_litellm(model_id: str) -> bool:
+    """Whether ADK runs *model_id* through LiteLLM. An unknown model returns False and fails later at run time."""
+    from google.adk.models.lite_llm import LiteLlm
+    from google.adk.models.registry import LLMRegistry
+
+    try:
+        return issubclass(LLMRegistry().resolve(model_id), LiteLlm)
+    except ValueError:
+        return False
+
+
 class BuiltinMetricDef(BaseModel):
     """A built-in ADK metric, optionally with threshold/judge overrides."""
 
@@ -135,8 +146,15 @@ class BuiltinMetricDef(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _empty_api_version_needs_base_url(self) -> BuiltinMetricDef:
-        if self.judge_api_version == "" and not self.judge_base_url:
+    def _empty_api_version(self) -> BuiltinMetricDef:
+        if self.judge_api_version != "":
+            return self
+        if self.judge_model and _routes_to_litellm(self.judge_model):
+            raise ValueError(
+                f"Built-in metric '{self.name}' sets an empty judge_api_version, which applies only to a Gemini judge. "
+                "Leave it unset, or set the version the provider needs."
+            )
+        if not self.judge_base_url:
             raise ValueError(
                 f"Built-in metric '{self.name}' sets an empty judge_api_version, which needs a judge_base_url "
                 "that already has the version"

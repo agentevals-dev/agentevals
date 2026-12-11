@@ -134,7 +134,7 @@ evaluators:
     judge_api_version: "2024-10-21"
 ```
 
-Only a Gemini judge accepts an empty `judge_api_version`. For other judges with `credential_ref`, the metric result shows an error.
+Only a Gemini judge accepts an empty `judge_api_version`. The config is refused if another judge model sets it.
 
 ### `type: code` (local scripts)
 

@@ -527,12 +527,6 @@ def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None,
     from google.adk.models.registry import LLMRegistry
 
     if issubclass(LLMRegistry().resolve(model_id), LiteLlm):
-        if api_version == "":
-            # LiteLLM cannot send a request with no version. It would use its own default instead.
-            raise ValueError(
-                f"Judge model '{model_id}' sets an empty judge_api_version, which applies only to a Gemini judge. "
-                "Leave it unset, or set the version the provider needs."
-            )
         kwargs: dict[str, Any] = {"api_key": api_key}
         if base_url:
             kwargs["base_url"] = base_url
@@ -544,15 +538,11 @@ def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None,
     from google.genai import Client
     from google.genai import types as genai_types
 
-    model = Gemini(model=model_id)
     client_kwargs: dict[str, Any] = {"api_key": api_key}
     if base_url or api_version is not None:
         # None keeps the SDK default version (v1beta). An empty string sends none.
         client_kwargs["http_options"] = genai_types.HttpOptions(base_url=base_url, api_version=api_version)
-    # api_client is a functools.cached_property that memoizes into the instance __dict__;
-    # seeding that slot pre-empts the lazily-built client so the judge uses the resolved key.
-    model.__dict__["api_client"] = Client(**client_kwargs)
-    return model
+    return Gemini(model=model_id, client=Client(**client_kwargs))
 
 
 def _inject_judge_credential(
