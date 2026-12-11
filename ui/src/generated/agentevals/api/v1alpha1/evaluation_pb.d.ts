@@ -164,7 +164,7 @@ export declare const BuiltinEvaluatorSchema: GenMessage<BuiltinEvaluator>;
  */
 export declare type Rubric = Message<"agentevals.api.v1alpha1.Rubric"> & {
   /**
-   * At most 128 characters.
+   * At most 128 characters. Empty: agentevals names it rubric_{i}, i being its 0-based position.
    *
    * @generated from field: string id = 1;
    */

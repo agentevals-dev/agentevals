@@ -417,7 +417,7 @@ func (x *BuiltinEvaluator) GetRubrics() []*Rubric {
 // One property a rubric metric's judge checks.
 type Rubric struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// At most 128 characters.
+	// At most 128 characters. Empty: agentevals names it rubric_{i}, i being its 0-based position.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// At most 1000 characters.
 	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`

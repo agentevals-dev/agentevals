@@ -66,7 +66,7 @@ message BuiltinEvaluator {
 
 // One property a rubric metric's judge checks.
 message Rubric {
-  // At most 128 characters.
+  // At most 128 characters. Empty: agentevals names it rubric_{i}, i being its 0-based position.
   string id = 1;
   // At most 1000 characters.
   string text = 2;

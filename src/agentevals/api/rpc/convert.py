@@ -181,7 +181,8 @@ def _evaluator_dict(evaluator: evaluation_pb2.Evaluator) -> dict[str, Any]:
         if message.trajectory_match_type in TRAJECTORY_MATCH_FROM_PB:
             out["trajectory_match_type"] = TRAJECTORY_MATCH_FROM_PB[message.trajectory_match_type]
         if message.rubrics:
-            out["rubrics"] = [{"id": r.id, "text": r.text} for r in message.rubrics]
+            # An empty id goes in as plain text, which BuiltinMetricDef names rubric_{i}.
+            out["rubrics"] = [{"id": r.id, "text": r.text} if r.id else r.text for r in message.rubrics]
         return out
     if message.HasField("timeout"):
         out["timeout"] = message.timeout

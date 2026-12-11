@@ -126,6 +126,25 @@ class TestEvalParams:
         with pytest.raises(ValidationError, match=f"at most {MAX_RUBRICS_PER_INVOCATION} items"):
             convert.eval_params_from_pb(params)
 
+    def test_rubric_without_an_id_is_named_by_position(self):
+        builtin = evaluation_pb2.BuiltinEvaluator(
+            name="rubric_based_final_response_quality_v1",
+            rubrics=[evaluation_pb2.Rubric(id="french", text="a"), evaluation_pb2.Rubric(text="b")],
+        )
+        params = convert.eval_params_from_pb(
+            evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator(builtin=builtin)])
+        )
+        assert [(r.id, r.text) for r in params.evaluators[0].rubrics] == [("french", "a"), ("rubric_1", "b")]
+
+    def test_rubric_named_by_position_cannot_take_a_sent_id(self):
+        builtin = evaluation_pb2.BuiltinEvaluator(
+            name="rubric_based_final_response_quality_v1",
+            rubrics=[evaluation_pb2.Rubric(id="rubric_1", text="a"), evaluation_pb2.Rubric(text="b")],
+        )
+        params = evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator(builtin=builtin)])
+        with pytest.raises(ValidationError, match="Duplicate ids: rubric_1"):
+            convert.eval_params_from_pb(params)
+
     def test_proto_states_the_rubric_limits(self):
         proto = EVALUATION_PROTO.read_text()
         assert f"At most {MAX_RUBRICS_PER_INVOCATION}. The limit" in proto
