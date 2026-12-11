@@ -178,6 +178,8 @@ def _evaluator_dict(evaluator: evaluation_pb2.Evaluator) -> dict[str, Any]:
         for field in ("judge_model", "credential_ref", "judge_base_url"):
             if getattr(message, field):
                 out[field] = getattr(message, field)
+        if message.HasField("judge_api_version"):
+            out["judge_api_version"] = message.judge_api_version
         if message.trajectory_match_type in TRAJECTORY_MATCH_FROM_PB:
             out["trajectory_match_type"] = TRAJECTORY_MATCH_FROM_PB[message.trajectory_match_type]
         if message.rubrics:
@@ -231,6 +233,8 @@ def _evaluator_to_pb(evaluator: Any) -> evaluation_pb2.Evaluator:
         )
         if evaluator.threshold is not None:
             builtin.threshold = evaluator.threshold
+        if evaluator.judge_api_version is not None:
+            builtin.judge_api_version = evaluator.judge_api_version
         return evaluation_pb2.Evaluator(builtin=builtin)
     common = {
         "name": evaluator.name,

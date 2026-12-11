@@ -61,6 +61,17 @@ class RubricDef(BaseModel):
         return value
 
 
+def _routes_to_litellm(model_id: str) -> bool:
+    """Whether ADK runs *model_id* through LiteLLM. An unknown model returns False and fails later at run time."""
+    from google.adk.models.lite_llm import LiteLlm
+    from google.adk.models.registry import LLMRegistry
+
+    try:
+        return issubclass(LLMRegistry().resolve(model_id), LiteLlm)
+    except ValueError:
+        return False
+
+
 class BuiltinMetricDef(BaseModel):
     """A built-in ADK metric, optionally with threshold/judge overrides."""
 
@@ -82,7 +93,15 @@ class BuiltinMetricDef(BaseModel):
     )
     judge_base_url: str | None = Field(
         default=None,
-        description="Optional base URL for the judge endpoint (e.g. an OpenAI-compatible proxy).",
+        description="Optional base URL for the judge endpoint. Applies only with credential_ref.",
+    )
+    judge_api_version: str | None = Field(
+        default=None,
+        description=(
+            "Optional API version the judge sends. Unset uses the SDK default. "
+            "An empty string sends none, for a Gemini judge_base_url that already has the version. "
+            "Applies only with credential_ref."
+        ),
     )
 
     @field_validator("trajectory_match_type")
@@ -123,6 +142,22 @@ class BuiltinMetricDef(BaseModel):
             raise ValueError(
                 f"Built-in metric '{self.name}' does not take rubrics. "
                 f"Metrics that do: {', '.join(sorted(RUBRIC_METRIC_TYPES))}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _empty_api_version(self) -> BuiltinMetricDef:
+        if self.judge_api_version != "":
+            return self
+        if self.judge_model and _routes_to_litellm(self.judge_model):
+            raise ValueError(
+                f"Built-in metric '{self.name}' sets an empty judge_api_version, which applies only to a Gemini judge. "
+                "Leave it unset, or set the version the provider needs."
+            )
+        if not self.judge_base_url:
+            raise ValueError(
+                f"Built-in metric '{self.name}' sets an empty judge_api_version, which needs a judge_base_url "
+                "that already has the version"
             )
         return self
 

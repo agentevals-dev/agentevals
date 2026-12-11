@@ -76,7 +76,7 @@ class RubricLimits(_message.Message):
     def __init__(self, max_rubrics: _Optional[int] = ..., max_text_length: _Optional[int] = ..., max_id_length: _Optional[int] = ...) -> None: ...
 
 class BuiltinEvaluator(_message.Message):
-    __slots__ = ("name", "threshold", "judge_model", "trajectory_match_type", "credential_ref", "judge_base_url", "rubrics")
+    __slots__ = ("name", "threshold", "judge_model", "trajectory_match_type", "credential_ref", "judge_base_url", "rubrics", "judge_api_version")
     NAME_FIELD_NUMBER: _ClassVar[int]
     THRESHOLD_FIELD_NUMBER: _ClassVar[int]
     JUDGE_MODEL_FIELD_NUMBER: _ClassVar[int]
@@ -84,6 +84,7 @@ class BuiltinEvaluator(_message.Message):
     CREDENTIAL_REF_FIELD_NUMBER: _ClassVar[int]
     JUDGE_BASE_URL_FIELD_NUMBER: _ClassVar[int]
     RUBRICS_FIELD_NUMBER: _ClassVar[int]
+    JUDGE_API_VERSION_FIELD_NUMBER: _ClassVar[int]
     name: str
     threshold: float
     judge_model: str
@@ -91,7 +92,8 @@ class BuiltinEvaluator(_message.Message):
     credential_ref: str
     judge_base_url: str
     rubrics: _containers.RepeatedCompositeFieldContainer[Rubric]
-    def __init__(self, name: _Optional[str] = ..., threshold: _Optional[float] = ..., judge_model: _Optional[str] = ..., trajectory_match_type: _Optional[_Union[TrajectoryMatchType, str]] = ..., credential_ref: _Optional[str] = ..., judge_base_url: _Optional[str] = ..., rubrics: _Optional[_Iterable[_Union[Rubric, _Mapping]]] = ...) -> None: ...
+    judge_api_version: str
+    def __init__(self, name: _Optional[str] = ..., threshold: _Optional[float] = ..., judge_model: _Optional[str] = ..., trajectory_match_type: _Optional[_Union[TrajectoryMatchType, str]] = ..., credential_ref: _Optional[str] = ..., judge_base_url: _Optional[str] = ..., rubrics: _Optional[_Iterable[_Union[Rubric, _Mapping]]] = ..., judge_api_version: _Optional[str] = ...) -> None: ...
 
 class Rubric(_message.Message):
     __slots__ = ("id", "text")

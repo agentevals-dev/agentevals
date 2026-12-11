@@ -371,6 +371,7 @@ async def evaluate_custom_evaluator(
             match_type=evaluator_def.trajectory_match_type,
             credential_ref=evaluator_def.credential_ref,
             judge_base_url=evaluator_def.judge_base_url,
+            judge_api_version=evaluator_def.judge_api_version,
             expected_reason=expected_reason,
             rubrics=criterion_rubrics(evaluator_def.rubrics),
             case_rubrics=expected_rubrics(expected),

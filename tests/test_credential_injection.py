@@ -12,6 +12,8 @@ import asyncio
 import logging
 import os
 
+import pytest
+
 from agentevals.builtin_metrics import (
     _inject_judge_credential,
     build_eval_metric,
@@ -44,13 +46,56 @@ class TestInjection:
         evaluator = get_evaluator(
             build_eval_metric("rubric_based_final_response_quality_v1", "gemini-2.5-flash", 0.5, rubrics=["good?"])
         )
-        # Seeded only by injection: an un-injected judge builds its client lazily on
-        # first access, so the cache slot is absent until we replace it.
-        assert "api_client" not in evaluator._judge_model.__dict__
+        assert evaluator._judge_model.client is None
 
         _inject_judge_credential(evaluator, "gem-injected")
 
-        assert "api_client" in evaluator._judge_model.__dict__
+        assert evaluator._judge_model.api_client._api_client.api_key == "gem-injected"
+
+    @pytest.mark.parametrize(
+        ("base_url", "api_version", "want"),
+        [
+            # Unset keeps the SDK default version.
+            ("https://gw.example.com", None, "https://gw.example.com/v1beta/models/gemini-2.5-flash:generateContent"),
+            (
+                "https://gw.example.com/team/v1",
+                "",
+                "https://gw.example.com/team/v1/models/gemini-2.5-flash:generateContent",
+            ),
+            (
+                "https://generativelanguage.googleapis.com/v1beta/",
+                "",
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            ),
+            ("https://gw.example.com", "v1", "https://gw.example.com/v1/models/gemini-2.5-flash:generateContent"),
+            (
+                None,
+                None,
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            ),
+        ],
+    )
+    def test_gemini_judge_url(self, base_url, api_version, want):
+        evaluator = get_evaluator(
+            build_eval_metric("rubric_based_final_response_quality_v1", "gemini-2.5-flash", 0.5, rubrics=["good?"])
+        )
+
+        _inject_judge_credential(evaluator, "gem-injected", base_url=base_url, api_version=api_version)
+
+        client = evaluator._judge_model.api_client._api_client
+        request = client._build_request("post", "models/gemini-2.5-flash:generateContent", {})
+        assert request.url == want
+
+    @pytest.mark.parametrize(("api_version", "sent"), [("2024-10-21", True), (None, False)])
+    def test_litellm_judge_api_version(self, api_version, sent):
+        evaluator = _judge_evaluator("azure/judge-deploy")
+
+        _inject_judge_credential(evaluator, "az-key", base_url="https://az.example.com", api_version=api_version)
+
+        args = evaluator._judge_model._additional_args
+        assert ("api_version" in args) is sent
+        if sent:
+            assert args["api_version"] == api_version
 
     def test_inject_is_noop_on_non_judge_evaluator(self, caplog):
         evaluator = get_evaluator(build_eval_metric("tool_trajectory_avg_score", None, 0.5))
@@ -120,3 +165,45 @@ class TestAdkSeamGuard:
         from google.adk.models.lite_llm import LiteLlm
 
         assert LiteLlm(model="openai/gpt-4o", api_key="sentinel")._additional_args["api_key"] == "sentinel"
+
+
+@pytest.mark.parametrize(
+    ("base_url", "ok"),
+    [("https://gw.example.com/v1beta", True), (None, False), ("", False)],
+)
+def test_empty_judge_api_version_needs_a_base_url(base_url, ok):
+    from agentevals.config import BuiltinMetricDef
+
+    def build():
+        return BuiltinMetricDef(name="hallucinations_v1", judge_api_version="", judge_base_url=base_url)
+
+    if ok:
+        build()
+    else:
+        with pytest.raises(ValueError, match="needs a judge_base_url"):
+            build()
+
+
+@pytest.mark.parametrize(
+    ("judge_model", "ok"),
+    [
+        (None, True),
+        ("gemini-2.5-flash", True),
+        ("azure/judge-deploy", False),
+        ("openai/gpt-4o", False),
+        ("unknown-model", True),
+    ],
+)
+def test_empty_judge_api_version_is_gemini_only(judge_model, ok):
+    from agentevals.config import BuiltinMetricDef
+
+    def build():
+        return BuiltinMetricDef(
+            name="hallucinations_v1", judge_model=judge_model, judge_api_version="", judge_base_url="https://gw/v1"
+        )
+
+    if ok:
+        build()
+    else:
+        with pytest.raises(ValueError, match="applies only to a Gemini judge"):
+            build()
