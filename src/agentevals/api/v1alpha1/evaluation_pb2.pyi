@@ -58,10 +58,22 @@ class Metric(_message.Message):
     def __init__(self, name: _Optional[str] = ..., category: _Optional[str] = ..., description: _Optional[str] = ..., requires_eval_set: _Optional[bool] = ..., requires_llm: _Optional[bool] = ..., requires_gcp: _Optional[bool] = ..., requires_rubrics: _Optional[bool] = ..., working: _Optional[bool] = ...) -> None: ...
 
 class ListMetricsResponse(_message.Message):
-    __slots__ = ("metrics",)
+    __slots__ = ("metrics", "rubric_limits")
     METRICS_FIELD_NUMBER: _ClassVar[int]
+    RUBRIC_LIMITS_FIELD_NUMBER: _ClassVar[int]
     metrics: _containers.RepeatedCompositeFieldContainer[Metric]
-    def __init__(self, metrics: _Optional[_Iterable[_Union[Metric, _Mapping]]] = ...) -> None: ...
+    rubric_limits: RubricLimits
+    def __init__(self, metrics: _Optional[_Iterable[_Union[Metric, _Mapping]]] = ..., rubric_limits: _Optional[_Union[RubricLimits, _Mapping]] = ...) -> None: ...
+
+class RubricLimits(_message.Message):
+    __slots__ = ("max_rubrics", "max_text_length", "max_id_length")
+    MAX_RUBRICS_FIELD_NUMBER: _ClassVar[int]
+    MAX_TEXT_LENGTH_FIELD_NUMBER: _ClassVar[int]
+    MAX_ID_LENGTH_FIELD_NUMBER: _ClassVar[int]
+    max_rubrics: int
+    max_text_length: int
+    max_id_length: int
+    def __init__(self, max_rubrics: _Optional[int] = ..., max_text_length: _Optional[int] = ..., max_id_length: _Optional[int] = ...) -> None: ...
 
 class BuiltinEvaluator(_message.Message):
     __slots__ = ("name", "threshold", "judge_model", "trajectory_match_type", "credential_ref", "judge_base_url", "rubrics")
@@ -144,6 +156,18 @@ class EvalParams(_message.Message):
     max_concurrent_evals: int
     group_by: _common_pb2.GroupBy
     def __init__(self, evaluators: _Optional[_Iterable[_Union[Evaluator, _Mapping]]] = ..., max_concurrent_traces: _Optional[int] = ..., max_concurrent_evals: _Optional[int] = ..., group_by: _Optional[_Union[_common_pb2.GroupBy, str]] = ...) -> None: ...
+
+class ValidateEvalParamsRequest(_message.Message):
+    __slots__ = ("params",)
+    PARAMS_FIELD_NUMBER: _ClassVar[int]
+    params: EvalParams
+    def __init__(self, params: _Optional[_Union[EvalParams, _Mapping]] = ...) -> None: ...
+
+class ValidateEvalParamsResponse(_message.Message):
+    __slots__ = ("params",)
+    PARAMS_FIELD_NUMBER: _ClassVar[int]
+    params: EvalParams
+    def __init__(self, params: _Optional[_Union[EvalParams, _Mapping]] = ...) -> None: ...
 
 class InvocationResult(_message.Message):
     __slots__ = ("score", "status")

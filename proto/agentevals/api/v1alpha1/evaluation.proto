@@ -13,6 +13,9 @@ service EvaluationService {
   // group's results, and the final result, after which the stream ends. When run storage is
   // configured, the evaluation is also recorded as a run.
   rpc EvaluateTraces(EvaluateTracesRequest) returns (stream EvaluateTracesResponse);
+  // Checks evaluation parameters as EvaluateTraces does, without evaluating, and returns its INVALID_ARGUMENT
+  // message. Only a run checks metric names, credential refs, code evaluator files and eval set rubrics.
+  rpc ValidateEvalParams(ValidateEvalParamsRequest) returns (ValidateEvalParamsResponse);
 }
 
 message ListMetricsRequest {}
@@ -35,6 +38,15 @@ message Metric {
 
 message ListMetricsResponse {
   repeated Metric metrics = 1;
+  RubricLimits rubric_limits = 2;
+}
+
+// Limits on the rubrics of a rubric metric. Lengths count Unicode code points.
+message RubricLimits {
+  // Per evaluator, and per judged invocation after adding eval set rubrics of the metric's type.
+  int32 max_rubrics = 1;
+  int32 max_text_length = 2;
+  int32 max_id_length = 3;
 }
 
 enum TrajectoryMatchType {
@@ -63,7 +75,8 @@ message BuiltinEvaluator {
 
 // One property a rubric metric's judge checks.
 message Rubric {
-  // At most 128 characters.
+  // At most 128 characters. Empty: agentevals names it rubric_{i}, i being its 0-based position.
+  // Such an id changes when the rubrics are reordered. To compare runs by rubric id, send your own ids.
   string id = 1;
   // At most 1000 characters.
   string text = 2;
@@ -116,6 +129,15 @@ message EvalParams {
   optional int32 max_concurrent_evals = 3;
   // Unset means GROUP_BY_AUTO.
   GroupBy group_by = 4;
+}
+
+message ValidateEvalParamsRequest {
+  EvalParams params = 1;
+}
+
+message ValidateEvalParamsResponse {
+  // The params with defaults and assigned values, such as rubric ids, filled in.
+  EvalParams params = 1;
 }
 
 enum EvalStatus {

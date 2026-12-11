@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	EvaluationService_ListMetrics_FullMethodName    = "/agentevals.api.v1alpha1.EvaluationService/ListMetrics"
-	EvaluationService_EvaluateTraces_FullMethodName = "/agentevals.api.v1alpha1.EvaluationService/EvaluateTraces"
+	EvaluationService_ListMetrics_FullMethodName        = "/agentevals.api.v1alpha1.EvaluationService/ListMetrics"
+	EvaluationService_EvaluateTraces_FullMethodName     = "/agentevals.api.v1alpha1.EvaluationService/EvaluateTraces"
+	EvaluationService_ValidateEvalParams_FullMethodName = "/agentevals.api.v1alpha1.EvaluationService/ValidateEvalParams"
 )
 
 // EvaluationServiceClient is the client API for EvaluationService service.
@@ -32,6 +33,9 @@ type EvaluationServiceClient interface {
 	// group's results, and the final result, after which the stream ends. When run storage is
 	// configured, the evaluation is also recorded as a run.
 	EvaluateTraces(ctx context.Context, in *EvaluateTracesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[EvaluateTracesResponse], error)
+	// Checks evaluation parameters as EvaluateTraces does, without evaluating, and returns its INVALID_ARGUMENT
+	// message. Only a run checks metric names, credential refs, code evaluator files and eval set rubrics.
+	ValidateEvalParams(ctx context.Context, in *ValidateEvalParamsRequest, opts ...grpc.CallOption) (*ValidateEvalParamsResponse, error)
 }
 
 type evaluationServiceClient struct {
@@ -71,6 +75,16 @@ func (c *evaluationServiceClient) EvaluateTraces(ctx context.Context, in *Evalua
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type EvaluationService_EvaluateTracesClient = grpc.ServerStreamingClient[EvaluateTracesResponse]
 
+func (c *evaluationServiceClient) ValidateEvalParams(ctx context.Context, in *ValidateEvalParamsRequest, opts ...grpc.CallOption) (*ValidateEvalParamsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ValidateEvalParamsResponse)
+	err := c.cc.Invoke(ctx, EvaluationService_ValidateEvalParams_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // EvaluationServiceServer is the server API for EvaluationService service.
 // All implementations must embed UnimplementedEvaluationServiceServer
 // for forward compatibility.
@@ -80,6 +94,9 @@ type EvaluationServiceServer interface {
 	// group's results, and the final result, after which the stream ends. When run storage is
 	// configured, the evaluation is also recorded as a run.
 	EvaluateTraces(*EvaluateTracesRequest, grpc.ServerStreamingServer[EvaluateTracesResponse]) error
+	// Checks evaluation parameters as EvaluateTraces does, without evaluating, and returns its INVALID_ARGUMENT
+	// message. Only a run checks metric names, credential refs, code evaluator files and eval set rubrics.
+	ValidateEvalParams(context.Context, *ValidateEvalParamsRequest) (*ValidateEvalParamsResponse, error)
 	mustEmbedUnimplementedEvaluationServiceServer()
 }
 
@@ -95,6 +112,9 @@ func (UnimplementedEvaluationServiceServer) ListMetrics(context.Context, *ListMe
 }
 func (UnimplementedEvaluationServiceServer) EvaluateTraces(*EvaluateTracesRequest, grpc.ServerStreamingServer[EvaluateTracesResponse]) error {
 	return status.Error(codes.Unimplemented, "method EvaluateTraces not implemented")
+}
+func (UnimplementedEvaluationServiceServer) ValidateEvalParams(context.Context, *ValidateEvalParamsRequest) (*ValidateEvalParamsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ValidateEvalParams not implemented")
 }
 func (UnimplementedEvaluationServiceServer) mustEmbedUnimplementedEvaluationServiceServer() {}
 func (UnimplementedEvaluationServiceServer) testEmbeddedByValue()                           {}
@@ -146,6 +166,24 @@ func _EvaluationService_EvaluateTraces_Handler(srv interface{}, stream grpc.Serv
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type EvaluationService_EvaluateTracesServer = grpc.ServerStreamingServer[EvaluateTracesResponse]
 
+func _EvaluationService_ValidateEvalParams_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ValidateEvalParamsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EvaluationServiceServer).ValidateEvalParams(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EvaluationService_ValidateEvalParams_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EvaluationServiceServer).ValidateEvalParams(ctx, req.(*ValidateEvalParamsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // EvaluationService_ServiceDesc is the grpc.ServiceDesc for EvaluationService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -156,6 +194,10 @@ var EvaluationService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListMetrics",
 			Handler:    _EvaluationService_ListMetrics_Handler,
+		},
+		{
+			MethodName: "ValidateEvalParams",
+			Handler:    _EvaluationService_ValidateEvalParams_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

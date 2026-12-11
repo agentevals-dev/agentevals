@@ -42,6 +42,7 @@ from agentevals.api.v1alpha1 import (
     views_pb2,
 )
 from agentevals.builtin_metrics import metric_catalog
+from agentevals.config import MAX_RUBRIC_ID_LENGTH, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRICS_PER_INVOCATION
 from agentevals.otel.decode import decode_json_document
 from agentevals.run.service import RunService
 from agentevals.storage.models import Result, ResultStatus, Run, RunSpec, RunStatus, TraceTarget
@@ -381,6 +382,64 @@ class TestEvaluation:
             evaluation_pb2.ListMetricsRequest()
         )
         assert [m.name for m in response.metrics] == [m.name for m in metric_catalog()]
+        assert (
+            response.rubric_limits.max_rubrics,
+            response.rubric_limits.max_text_length,
+            response.rubric_limits.max_id_length,
+        ) == (MAX_RUBRICS_PER_INVOCATION, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRIC_ID_LENGTH)
+
+    async def test_validate_eval_params_returns_the_ids_it_assigns(self, channel):
+        builtin = evaluation_pb2.BuiltinEvaluator(
+            name="rubric_based_final_response_quality_v1",
+            rubrics=[evaluation_pb2.Rubric(id="french", text="a"), evaluation_pb2.Rubric(text="b")],
+        )
+        response = await evaluation_pb2_grpc.EvaluationServiceStub(channel).ValidateEvalParams(
+            evaluation_pb2.ValidateEvalParamsRequest(
+                params=evaluation_pb2.EvalParams(evaluators=[evaluation_pb2.Evaluator(builtin=builtin)])
+            )
+        )
+        rubrics = response.params.evaluators[0].builtin.rubrics
+        assert [(r.id, r.text) for r in rubrics] == [("french", "a"), ("rubric_1", "b")]
+
+    async def test_validate_eval_params_accepts_a_missing_code_evaluator_file(self, channel, tmp_path):
+        missing = tmp_path / "missing.py"
+        params = evaluation_pb2.EvalParams(
+            evaluators=[evaluation_pb2.Evaluator(code=evaluation_pb2.CodeEvaluator(name="c", path=str(missing)))]
+        )
+        await evaluation_pb2_grpc.EvaluationServiceStub(channel).ValidateEvalParams(
+            evaluation_pb2.ValidateEvalParamsRequest(params=params)
+        )
+
+    async def test_validate_eval_params_accepts_a_valid_config(self, channel):
+        await evaluation_pb2_grpc.EvaluationServiceStub(channel).ValidateEvalParams(
+            evaluation_pb2.ValidateEvalParamsRequest(params=_trajectory_params())
+        )
+
+    async def test_validate_eval_params_refuses_what_a_run_refuses(self, channel):
+        rubrics = [evaluation_pb2.Rubric(id=f"r{i}", text="t") for i in range(MAX_RUBRICS_PER_INVOCATION + 1)]
+        params = evaluation_pb2.EvalParams(
+            evaluators=[
+                evaluation_pb2.Evaluator(
+                    builtin=evaluation_pb2.BuiltinEvaluator(
+                        name="rubric_based_final_response_quality_v1", rubrics=rubrics
+                    )
+                )
+            ]
+        )
+        stub = evaluation_pb2_grpc.EvaluationServiceStub(channel)
+        with pytest.raises(grpc.aio.AioRpcError) as validated:
+            await stub.ValidateEvalParams(evaluation_pb2.ValidateEvalParamsRequest(params=params))
+        with pytest.raises(grpc.aio.AioRpcError) as evaluated:
+            await _stream(
+                stub.EvaluateTraces(
+                    evaluation_pb2.EvaluateTracesRequest(
+                        traces=common_pb2.TraceInput(documents=[_document()]), params=params
+                    )
+                )
+            )
+        assert validated.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+        assert f"at most {MAX_RUBRICS_PER_INVOCATION} items" in validated.value.details()
+        assert validated.value.details() == evaluated.value.details()
 
     async def test_evaluate_traces_streams_until_done(self, channel):
         request = evaluation_pb2.EvaluateTracesRequest(

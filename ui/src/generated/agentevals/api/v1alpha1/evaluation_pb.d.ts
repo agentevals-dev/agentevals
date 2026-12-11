@@ -92,6 +92,11 @@ export declare type ListMetricsResponse = Message<"agentevals.api.v1alpha1.ListM
    * @generated from field: repeated agentevals.api.v1alpha1.Metric metrics = 1;
    */
   metrics: Metric[];
+
+  /**
+   * @generated from field: agentevals.api.v1alpha1.RubricLimits rubric_limits = 2;
+   */
+  rubricLimits?: RubricLimits | undefined;
 };
 
 /**
@@ -99,6 +104,36 @@ export declare type ListMetricsResponse = Message<"agentevals.api.v1alpha1.ListM
  * Use `create(ListMetricsResponseSchema)` to create a new message.
  */
 export declare const ListMetricsResponseSchema: GenMessage<ListMetricsResponse>;
+
+/**
+ * Limits on the rubrics of a rubric metric. Lengths count Unicode code points.
+ *
+ * @generated from message agentevals.api.v1alpha1.RubricLimits
+ */
+export declare type RubricLimits = Message<"agentevals.api.v1alpha1.RubricLimits"> & {
+  /**
+   * Per evaluator, and per judged invocation after adding eval set rubrics of the metric's type.
+   *
+   * @generated from field: int32 max_rubrics = 1;
+   */
+  maxRubrics: number;
+
+  /**
+   * @generated from field: int32 max_text_length = 2;
+   */
+  maxTextLength: number;
+
+  /**
+   * @generated from field: int32 max_id_length = 3;
+   */
+  maxIdLength: number;
+};
+
+/**
+ * Describes the message agentevals.api.v1alpha1.RubricLimits.
+ * Use `create(RubricLimitsSchema)` to create a new message.
+ */
+export declare const RubricLimitsSchema: GenMessage<RubricLimits>;
 
 /**
  * A built-in metric, by name (see ListMetrics), with optional overrides.
@@ -164,7 +199,8 @@ export declare const BuiltinEvaluatorSchema: GenMessage<BuiltinEvaluator>;
  */
 export declare type Rubric = Message<"agentevals.api.v1alpha1.Rubric"> & {
   /**
-   * At most 128 characters.
+   * At most 128 characters. Empty: agentevals names it rubric_{i}, i being its 0-based position.
+   * Such an id changes when the rubrics are reordered. To compare runs by rubric id, send your own ids.
    *
    * @generated from field: string id = 1;
    */
@@ -365,6 +401,40 @@ export declare type EvalParams = Message<"agentevals.api.v1alpha1.EvalParams"> &
  * Use `create(EvalParamsSchema)` to create a new message.
  */
 export declare const EvalParamsSchema: GenMessage<EvalParams>;
+
+/**
+ * @generated from message agentevals.api.v1alpha1.ValidateEvalParamsRequest
+ */
+export declare type ValidateEvalParamsRequest = Message<"agentevals.api.v1alpha1.ValidateEvalParamsRequest"> & {
+  /**
+   * @generated from field: agentevals.api.v1alpha1.EvalParams params = 1;
+   */
+  params?: EvalParams | undefined;
+};
+
+/**
+ * Describes the message agentevals.api.v1alpha1.ValidateEvalParamsRequest.
+ * Use `create(ValidateEvalParamsRequestSchema)` to create a new message.
+ */
+export declare const ValidateEvalParamsRequestSchema: GenMessage<ValidateEvalParamsRequest>;
+
+/**
+ * @generated from message agentevals.api.v1alpha1.ValidateEvalParamsResponse
+ */
+export declare type ValidateEvalParamsResponse = Message<"agentevals.api.v1alpha1.ValidateEvalParamsResponse"> & {
+  /**
+   * The params with defaults and assigned values, such as rubric ids, filled in.
+   *
+   * @generated from field: agentevals.api.v1alpha1.EvalParams params = 1;
+   */
+  params?: EvalParams | undefined;
+};
+
+/**
+ * Describes the message agentevals.api.v1alpha1.ValidateEvalParamsResponse.
+ * Use `create(ValidateEvalParamsResponseSchema)` to create a new message.
+ */
+export declare const ValidateEvalParamsResponseSchema: GenMessage<ValidateEvalParamsResponse>;
 
 /**
  * A metric's result for one turn.
@@ -845,6 +915,17 @@ export declare const EvaluationService: GenService<{
     methodKind: "server_streaming";
     input: typeof EvaluateTracesRequestSchema;
     output: typeof EvaluateTracesResponseSchema;
+  },
+  /**
+   * Checks evaluation parameters as EvaluateTraces does, without evaluating, and returns its INVALID_ARGUMENT
+   * message. Only a run checks metric names, credential refs, code evaluator files and eval set rubrics.
+   *
+   * @generated from rpc agentevals.api.v1alpha1.EvaluationService.ValidateEvalParams
+   */
+  validateEvalParams: {
+    methodKind: "unary";
+    input: typeof ValidateEvalParamsRequestSchema;
+    output: typeof ValidateEvalParamsResponseSchema;
   },
 }>;
 

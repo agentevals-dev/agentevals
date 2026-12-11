@@ -20,6 +20,7 @@ import grpc
 from ... import __version__
 from ...adk_bridge import eval_set_from_turns, load_eval_set_from_dict
 from ...builtin_metrics import metric_catalog
+from ...config import MAX_RUBRIC_ID_LENGTH, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRICS_PER_INVOCATION
 from ...genai.extract import extract_conversation
 from ...run.service import RunService, RunSubmitConflict
 from ...runner import evaluation_groups
@@ -177,8 +178,18 @@ class EvaluationServicer(evaluation_pb2_grpc.EvaluationServiceServicer):
     @rpc()
     async def ListMetrics(self, request, context):  # noqa: N802
         return evaluation_pb2.ListMetricsResponse(
-            metrics=[evaluation_pb2.Metric(**dataclasses.asdict(m)) for m in metric_catalog()]
+            metrics=[evaluation_pb2.Metric(**dataclasses.asdict(m)) for m in metric_catalog()],
+            rubric_limits=evaluation_pb2.RubricLimits(
+                max_rubrics=MAX_RUBRICS_PER_INVOCATION,
+                max_text_length=MAX_RUBRIC_TEXT_LENGTH,
+                max_id_length=MAX_RUBRIC_ID_LENGTH,
+            ),
         )
+
+    @rpc()
+    async def ValidateEvalParams(self, request, context):  # noqa: N802
+        params = convert.eval_params_from_pb(request.params)
+        return evaluation_pb2.ValidateEvalParamsResponse(params=convert.eval_params_to_pb(params))
 
     @rpc()
     async def EvaluateTraces(self, request, context):  # noqa: N802

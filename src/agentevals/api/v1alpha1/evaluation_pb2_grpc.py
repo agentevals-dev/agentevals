@@ -24,6 +24,11 @@ class EvaluationServiceStub(object):
                 request_serializer=agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.EvaluateTracesRequest.SerializeToString,
                 response_deserializer=agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.EvaluateTracesResponse.FromString,
                 _registered_method=True)
+        self.ValidateEvalParams = channel.unary_unary(
+                '/agentevals.api.v1alpha1.EvaluationService/ValidateEvalParams',
+                request_serializer=agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.ValidateEvalParamsRequest.SerializeToString,
+                response_deserializer=agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.ValidateEvalParamsResponse.FromString,
+                _registered_method=True)
 
 
 class EvaluationServiceServicer(object):
@@ -44,6 +49,14 @@ class EvaluationServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ValidateEvalParams(self, request, context):
+        """Checks evaluation parameters as EvaluateTraces does, without evaluating, and returns its INVALID_ARGUMENT
+        message. Only a run checks metric names, credential refs, code evaluator files and eval set rubrics.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_EvaluationServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -56,6 +69,11 @@ def add_EvaluationServiceServicer_to_server(servicer, server):
                     servicer.EvaluateTraces,
                     request_deserializer=agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.EvaluateTracesRequest.FromString,
                     response_serializer=agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.EvaluateTracesResponse.SerializeToString,
+            ),
+            'ValidateEvalParams': grpc.unary_unary_rpc_method_handler(
+                    servicer.ValidateEvalParams,
+                    request_deserializer=agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.ValidateEvalParamsRequest.FromString,
+                    response_serializer=agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.ValidateEvalParamsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -112,6 +130,33 @@ class EvaluationService(object):
             '/agentevals.api.v1alpha1.EvaluationService/EvaluateTraces',
             agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.EvaluateTracesRequest.SerializeToString,
             agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.EvaluateTracesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ValidateEvalParams(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agentevals.api.v1alpha1.EvaluationService/ValidateEvalParams',
+            agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.ValidateEvalParamsRequest.SerializeToString,
+            agentevals_dot_api_dot_v1alpha1_dot_evaluation__pb2.ValidateEvalParamsResponse.FromString,
             options,
             channel_credentials,
             insecure,
