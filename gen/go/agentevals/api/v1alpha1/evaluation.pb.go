@@ -396,13 +396,16 @@ type BuiltinEvaluator struct {
 	TrajectoryMatchType TrajectoryMatchType `protobuf:"varint,4,opt,name=trajectory_match_type,json=trajectoryMatchType,proto3,enum=agentevals.api.v1alpha1.TrajectoryMatchType" json:"trajectory_match_type,omitempty"`
 	// Name of a credential_refs entry whose value is the judge API key.
 	CredentialRef string `protobuf:"bytes,5,opt,name=credential_ref,json=credentialRef,proto3" json:"credential_ref,omitempty"`
-	// Base URL of an OpenAI compatible judge endpoint.
+	// Base URL of the judge endpoint.
 	JudgeBaseUrl string `protobuf:"bytes,6,opt,name=judge_base_url,json=judgeBaseUrl,proto3" json:"judge_base_url,omitempty"`
 	// Rubrics for the rubric_based_* metrics that take them. Ids are unique.
 	// At most 20. The limit also applies to each judged invocation, with eval set rubrics counted.
-	Rubrics       []*Rubric `protobuf:"bytes,7,rep,name=rubrics,proto3" json:"rubrics,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Rubrics []*Rubric `protobuf:"bytes,7,rep,name=rubrics,proto3" json:"rubrics,omitempty"`
+	// API version the judge sends. Unset uses the SDK default.
+	// Empty sends none, for a Gemini judge_base_url that already has the version.
+	JudgeApiVersion *string `protobuf:"bytes,8,opt,name=judge_api_version,json=judgeApiVersion,proto3,oneof" json:"judge_api_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *BuiltinEvaluator) Reset() {
@@ -482,6 +485,13 @@ func (x *BuiltinEvaluator) GetRubrics() []*Rubric {
 		return x.Rubrics
 	}
 	return nil
+}
+
+func (x *BuiltinEvaluator) GetJudgeApiVersion() string {
+	if x != nil && x.JudgeApiVersion != nil {
+		return *x.JudgeApiVersion
+	}
+	return ""
 }
 
 // One property a rubric metric's judge checks.
@@ -1782,7 +1792,7 @@ const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"\vmax_rubrics\x18\x01 \x01(\x05R\n" +
 	"maxRubrics\x12&\n" +
 	"\x0fmax_text_length\x18\x02 \x01(\x05R\rmaxTextLength\x12\"\n" +
-	"\rmax_id_length\x18\x03 \x01(\x05R\vmaxIdLength\"\xe2\x02\n" +
+	"\rmax_id_length\x18\x03 \x01(\x05R\vmaxIdLength\"\xa9\x03\n" +
 	"\x10BuiltinEvaluator\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
 	"\tthreshold\x18\x02 \x01(\x01H\x00R\tthreshold\x88\x01\x01\x12\x1f\n" +
@@ -1791,9 +1801,11 @@ const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"\x15trajectory_match_type\x18\x04 \x01(\x0e2,.agentevals.api.v1alpha1.TrajectoryMatchTypeR\x13trajectoryMatchType\x12%\n" +
 	"\x0ecredential_ref\x18\x05 \x01(\tR\rcredentialRef\x12$\n" +
 	"\x0ejudge_base_url\x18\x06 \x01(\tR\fjudgeBaseUrl\x129\n" +
-	"\arubrics\x18\a \x03(\v2\x1f.agentevals.api.v1alpha1.RubricR\arubricsB\f\n" +
+	"\arubrics\x18\a \x03(\v2\x1f.agentevals.api.v1alpha1.RubricR\arubrics\x12/\n" +
+	"\x11judge_api_version\x18\b \x01(\tH\x01R\x0fjudgeApiVersion\x88\x01\x01B\f\n" +
 	"\n" +
-	"_threshold\",\n" +
+	"_thresholdB\x14\n" +
+	"\x12_judge_api_version\",\n" +
 	"\x06Rubric\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\"\xe0\x01\n" +

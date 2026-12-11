@@ -171,7 +171,7 @@ export declare type BuiltinEvaluator = Message<"agentevals.api.v1alpha1.BuiltinE
   credentialRef: string;
 
   /**
-   * Base URL of an OpenAI compatible judge endpoint.
+   * Base URL of the judge endpoint.
    *
    * @generated from field: string judge_base_url = 6;
    */
@@ -184,6 +184,14 @@ export declare type BuiltinEvaluator = Message<"agentevals.api.v1alpha1.BuiltinE
    * @generated from field: repeated agentevals.api.v1alpha1.Rubric rubrics = 7;
    */
   rubrics: Rubric[];
+
+  /**
+   * API version the judge sends. Unset uses the SDK default.
+   * Empty sends none, for a Gemini judge_base_url that already has the version.
+   *
+   * @generated from field: optional string judge_api_version = 8;
+   */
+  judgeApiVersion?: string | undefined;
 };
 
 /**

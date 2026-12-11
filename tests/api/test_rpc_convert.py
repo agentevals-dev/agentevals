@@ -93,7 +93,9 @@ class TestEvalParams:
                     judge_model="gemini-2.5-flash",
                     credential_ref="judge",
                     judge_base_url="https://llm.example.com/v1",
+                    judge_api_version="",
                 ),
+                BuiltinMetricDef(name="hallucinations_v1", judge_model="azure/judge", judge_api_version="2024-10-21"),
                 CodeEvaluatorDef(name="length", path="evals/length.py", threshold=0.4, timeout=12, config={"max": 3}),
                 RemoteEvaluatorDef(name="tone", source="github", ref="evaluators/tone/tone.py"),
             ],
@@ -103,7 +105,8 @@ class TestEvalParams:
         )
         back = convert.eval_params_from_pb(convert.eval_params_to_pb(params))
         assert back == params
-        assert type(back.evaluators[2].config["max"]) is int
+        assert type(back.evaluators[3].config["max"]) is int
+        assert back.evaluators[0].judge_api_version is None
 
     def test_unset_fields_keep_their_defaults(self):
         assert convert.eval_params_from_pb(evaluation_pb2.EvalParams()) == EvalParams()

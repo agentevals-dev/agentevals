@@ -511,7 +511,7 @@ def get_evaluator(eval_metric: EvalMetric) -> Evaluator:
     return DEFAULT_METRIC_EVALUATOR_REGISTRY.get_evaluator(eval_metric)
 
 
-def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None):
+def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None, api_version: str | None = None):
     """Build a judge ``BaseLlm`` carrying *api_key* directly, instead of reading it from env.
 
     LiteLlm-backed providers take ``api_key`` (and optional ``base_url``) as constructor
@@ -527,9 +527,17 @@ def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None)
     from google.adk.models.registry import LLMRegistry
 
     if issubclass(LLMRegistry().resolve(model_id), LiteLlm):
+        if api_version == "":
+            # LiteLLM cannot send a request with no version. It would use its own default instead.
+            raise ValueError(
+                f"Judge model '{model_id}' sets an empty judge_api_version, which applies only to a Gemini judge. "
+                "Leave it unset, or set the version the provider needs."
+            )
         kwargs: dict[str, Any] = {"api_key": api_key}
         if base_url:
             kwargs["base_url"] = base_url
+        if api_version:
+            kwargs["api_version"] = api_version
         return LiteLlm(model=model_id, **kwargs)
 
     from google.adk.models.google_llm import Gemini
@@ -538,15 +546,18 @@ def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None)
 
     model = Gemini(model=model_id)
     client_kwargs: dict[str, Any] = {"api_key": api_key}
-    if base_url:
-        client_kwargs["http_options"] = genai_types.HttpOptions(base_url=base_url)
+    if base_url or api_version is not None:
+        # None keeps the SDK default version (v1beta). An empty string sends none.
+        client_kwargs["http_options"] = genai_types.HttpOptions(base_url=base_url, api_version=api_version)
     # api_client is a functools.cached_property that memoizes into the instance __dict__;
     # seeding that slot pre-empts the lazily-built client so the judge uses the resolved key.
     model.__dict__["api_client"] = Client(**client_kwargs)
     return model
 
 
-def _inject_judge_credential(evaluator: Evaluator, api_key: str, base_url: str | None = None) -> None:
+def _inject_judge_credential(
+    evaluator: Evaluator, api_key: str, base_url: str | None = None, api_version: str | None = None
+) -> None:
     """Replace a judge evaluator's auto-rater model with one built from *api_key*.
 
     Keyed on the ADK private seam (``_judge_model_options`` / ``_judge_model``, set by
@@ -569,7 +580,7 @@ def _inject_judge_credential(evaluator: Evaluator, api_key: str, base_url: str |
             "evaluator %s has no resolved judge_model; skipping credential injection", type(evaluator).__name__
         )
         return
-    evaluator._judge_model = _build_judge_model(model_id, api_key, base_url)
+    evaluator._judge_model = _build_judge_model(model_id, api_key, base_url, api_version)
 
 
 def extract_trajectory_details(eval_result: EvaluationResult) -> dict[str, Any]:
@@ -612,6 +623,7 @@ async def evaluate_builtin_metric(
     match_type: str | None = None,
     credential_ref: str | None = None,
     judge_base_url: str | None = None,
+    judge_api_version: str | None = None,
     expected_reason: str | None = None,
     rubrics: list[str | Rubric] | None = None,
     case_rubrics: list[Rubric] | None = None,
@@ -673,7 +685,7 @@ async def evaluate_builtin_metric(
                         f"which was not provided in the run's credentialRefs."
                     ),
                 )
-            _inject_judge_credential(evaluator, api_key, judge_base_url)
+            _inject_judge_credential(evaluator, api_key, judge_base_url, judge_api_version)
 
         calls = model_calls or [[] for _ in actual_invocations]
         actual_invocations = _enrich_app_details(

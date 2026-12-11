@@ -66,11 +66,14 @@ message BuiltinEvaluator {
   TrajectoryMatchType trajectory_match_type = 4;
   // Name of a credential_refs entry whose value is the judge API key.
   string credential_ref = 5;
-  // Base URL of an OpenAI compatible judge endpoint.
+  // Base URL of the judge endpoint.
   string judge_base_url = 6;
   // Rubrics for the rubric_based_* metrics that take them. Ids are unique.
   // At most 20. The limit also applies to each judged invocation, with eval set rubrics counted.
   repeated Rubric rubrics = 7;
+  // API version the judge sends. Unset uses the SDK default.
+  // Empty sends none, for a Gemini judge_base_url that already has the version.
+  optional string judge_api_version = 8;
 }
 
 // One property a rubric metric's judge checks.
