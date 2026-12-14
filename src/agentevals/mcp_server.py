@@ -8,7 +8,12 @@ import httpx
 from mcp.server import FastMCP
 from pydantic import BaseModel, Field
 
-from agentevals.config import EvalRunConfig, apply_builtin_overrides, make_builtin_evaluator_entries
+from agentevals.config import (
+    INFORMATIONAL_METRICS,
+    EvalRunConfig,
+    apply_builtin_overrides,
+    make_builtin_evaluator_entries,
+)
 from agentevals.runner import run_evaluation
 
 _DEFAULT_SERVER_URL = "http://localhost:8001"
@@ -28,6 +33,7 @@ class MetricInfoResponse(BaseModel):
     requires_rubrics: bool
     description: str
     working: bool
+    informational: bool
 
 
 class MetricScoreResponse(BaseModel):
@@ -183,6 +189,7 @@ def create_server(server_url: str | None = None, **fastmcp_kwargs: Any) -> FastM
             - requires_rubrics: whether rubric configuration is needed
             - description: what the metric measures
             - working: whether the metric is currently functional
+            - informational: whether the metric only reports a value and takes no threshold
 
         Common metrics:
             "tool_trajectory_avg_score": compares actual tool call sequences
@@ -206,6 +213,7 @@ def create_server(server_url: str | None = None, **fastmcp_kwargs: Any) -> FastM
                 requires_rubrics=m["requiresRubrics"],
                 description=m["description"],
                 working=m["working"],
+                informational=m.get("informational", m["name"] in INFORMATIONAL_METRICS),
             )
             for m in data
         ]

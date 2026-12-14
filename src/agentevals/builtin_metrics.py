@@ -97,6 +97,7 @@ class MetricDescription:
     requires_gcp: bool
     requires_rubrics: bool
     working: bool
+    informational: bool
 
 
 def metric_catalog() -> list[MetricDescription]:
@@ -121,6 +122,7 @@ def metric_catalog() -> list[MetricDescription]:
                 requires_gcp=name in METRICS_NEEDING_GCP,
                 requires_rubrics=rubrics,
                 working=not rubrics or name in RUBRIC_METRIC_TYPES,
+                informational=name in INFORMATIONAL_METRICS,
             )
         )
     return out

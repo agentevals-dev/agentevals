@@ -196,6 +196,17 @@ export async function getRunResults(runId: string): Promise<RunResultRow[]> {
   return unwrap<RunResultRow[]>(response);
 }
 
+let metricsPromise: Promise<MetricMetadata[]> | undefined;
+
+// The metric catalog, fetched once per page load. A failed fetch is retried on the next call.
+export function loadMetrics(): Promise<MetricMetadata[]> {
+  metricsPromise ??= listMetrics().catch((error) => {
+    metricsPromise = undefined;
+    throw error;
+  });
+  return metricsPromise;
+}
+
 export async function listMetrics(): Promise<MetricMetadata[]> {
   try {
     const response = await fetch(`${API_BASE_URL}/metrics`);

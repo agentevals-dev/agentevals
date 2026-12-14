@@ -5,7 +5,7 @@ import type { TraceState } from './TraceContext';
 import type { ViewType, EvalConfig, EvalSet, EvalSetMetadata, EvalCase, AnnotationQueue, Annotation } from '../lib/types';
 import { isComplete, primaryTraceId, sessionId, startedAtIso, totalTokens } from '../lib/liveSessions';
 import type { Session } from '../lib/liveSessions';
-import { evaluateTracesStreaming, convertTraces, getConfig, healthCheck } from '../api/client';
+import { evaluateTracesStreaming, convertTraces, getConfig, healthCheck, loadMetrics } from '../api/client';
 import { buildEvalConfig } from '../lib/eval-config';
 
 interface TraceProviderProps {
@@ -139,6 +139,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
             judgeModel: state.judgeModel,
             threshold: state.threshold,
             trajectoryMatchType: state.trajectoryMatchType,
+            metrics: await loadMetrics().catch(() => []),
           });
 
           await evaluateTracesStreaming(

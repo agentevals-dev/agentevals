@@ -76,6 +76,13 @@ export declare type Metric = Message<"agentevals.api.v1alpha1.Metric"> & {
    * @generated from field: bool working = 8;
    */
   working: boolean;
+
+  /**
+   * Reports a value and never passes or fails, so it takes no threshold.
+   *
+   * @generated from field: bool informational = 9;
+   */
+  informational: boolean;
 };
 
 /**

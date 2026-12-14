@@ -38,7 +38,7 @@ class ListMetricsRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class Metric(_message.Message):
-    __slots__ = ("name", "category", "description", "requires_eval_set", "requires_llm", "requires_gcp", "requires_rubrics", "working")
+    __slots__ = ("name", "category", "description", "requires_eval_set", "requires_llm", "requires_gcp", "requires_rubrics", "working", "informational")
     NAME_FIELD_NUMBER: _ClassVar[int]
     CATEGORY_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
@@ -47,6 +47,7 @@ class Metric(_message.Message):
     REQUIRES_GCP_FIELD_NUMBER: _ClassVar[int]
     REQUIRES_RUBRICS_FIELD_NUMBER: _ClassVar[int]
     WORKING_FIELD_NUMBER: _ClassVar[int]
+    INFORMATIONAL_FIELD_NUMBER: _ClassVar[int]
     name: str
     category: str
     description: str
@@ -55,7 +56,8 @@ class Metric(_message.Message):
     requires_gcp: bool
     requires_rubrics: bool
     working: bool
-    def __init__(self, name: _Optional[str] = ..., category: _Optional[str] = ..., description: _Optional[str] = ..., requires_eval_set: _Optional[bool] = ..., requires_llm: _Optional[bool] = ..., requires_gcp: _Optional[bool] = ..., requires_rubrics: _Optional[bool] = ..., working: _Optional[bool] = ...) -> None: ...
+    informational: bool
+    def __init__(self, name: _Optional[str] = ..., category: _Optional[str] = ..., description: _Optional[str] = ..., requires_eval_set: _Optional[bool] = ..., requires_llm: _Optional[bool] = ..., requires_gcp: _Optional[bool] = ..., requires_rubrics: _Optional[bool] = ..., working: _Optional[bool] = ..., informational: _Optional[bool] = ...) -> None: ...
 
 class ListMetricsResponse(_message.Message):
     __slots__ = ("metrics", "rubric_limits")

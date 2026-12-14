@@ -111,6 +111,9 @@ class TestConfig:
             INFORMATIONAL_METRICS, "efficiency"
         )
 
+    def test_the_catalog_marks_only_them_informational(self):
+        assert {m.name for m in metric_catalog() if m.informational} == INFORMATIONAL_METRICS
+
 
 class TestDurations:
     def test_a_wrapper_around_the_tool_does_not_hide_tool_time(self):

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Checkbox, Button } from 'antd';
 import { css } from '@emotion/react';
 import { AVAILABLE_METRICS, type MetricMetadata } from '../../lib/types';
-import { listMetrics } from '../../api/client';
+import { loadMetrics } from '../../api/client';
 
 interface MetricSelectorProps {
   selectedEvaluatorNames: string[];
@@ -157,7 +157,7 @@ export const MetricSelector: React.FC<MetricSelectorProps> = ({
   useEffect(() => {
     if (!loadFromAPI || cachedMetrics) return;
     let cancelled = false;
-    listMetrics()
+    loadMetrics()
       .then((apiMetrics) => {
         if (!cancelled) {
           cachedMetrics = apiMetrics;
