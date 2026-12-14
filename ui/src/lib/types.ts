@@ -359,6 +359,7 @@ export interface MetricMetadata {
   requiresGCP?: boolean;
   requiresRubrics?: boolean;
   working?: boolean;
+  informational?: boolean;
   description: string;
 }
 

@@ -3,7 +3,8 @@ import { css } from '@emotion/react';
 import { AlertTriangle, Download, X, Loader2 } from 'lucide-react';
 import { useTraceContext } from '../../context/TraceContext';
 import type { TraceState } from '../../context/TraceContext';
-import { generateBugReport } from '../../api/client';
+import type { MetricMetadata } from '../../lib/types';
+import { generateBugReport, loadMetrics } from '../../api/client';
 import { buildEvalConfig } from '../../lib/eval-config';
 import { getConsoleLogs } from '../../lib/console-capture';
 import { getNetworkErrors } from '../../lib/network-capture';
@@ -12,12 +13,13 @@ interface BugReportModalProps {
   onClose: () => void;
 }
 
-function serializeAppState(state: TraceState): Record<string, unknown> {
+function serializeAppState(state: TraceState, metrics: MetricMetadata[]): Record<string, unknown> {
   const evalConfig = buildEvalConfig({
     selectedEvaluatorNames: state.selectedEvaluatorNames,
     judgeModel: state.judgeModel,
     threshold: state.threshold,
     trajectoryMatchType: state.trajectoryMatchType,
+    metrics,
   });
 
   return {
@@ -101,7 +103,7 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({ onClose }) => {
           language: navigator.language,
         },
         console_logs: getConsoleLogs(),
-        app_state: serializeAppState(state),
+        app_state: serializeAppState(state, await loadMetrics().catch(() => [])),
         network_errors: getNetworkErrors(),
       });
 

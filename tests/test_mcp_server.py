@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK requires the [live] extras")
@@ -435,24 +437,27 @@ async def test_summarize_session_reads_the_live_otlp_export(monkeypatch):
     assert turn["tool_calls"] == [{"tool": "roll_die", "args": {"sides": 20}}]
 
 
-async def test_list_metrics_reads_a_server_without_the_informational_field(monkeypatch):
-    old_metric = {
-        "name": "tool_trajectory_avg_score",
+def _metric(name: str, **extra: Any) -> dict:
+    return {
+        "name": name,
         "category": "trajectory",
-        "requiresEvalSet": True,
+        "requiresEvalSet": False,
         "requiresLLM": False,
         "requiresGCP": False,
         "requiresRubrics": False,
-        "description": "Compares tool call sequences",
+        "description": "d",
         "working": True,
+        **extra,
     }
 
+
+async def _list_metrics_from(monkeypatch, served: list[dict]) -> dict[str, bool]:
     class _FakeResponse:
         def raise_for_status(self):
             return None
 
         def json(self):
-            return {"data": [old_metric], "error": None}
+            return {"data": served, "error": None}
 
     class _FakeAsyncClient:
         def __init__(self, *args, **kwargs):
@@ -468,6 +473,18 @@ async def test_list_metrics_reads_a_server_without_the_informational_field(monke
             return _FakeResponse()
 
     monkeypatch.setattr("agentevals.mcp_server.httpx.AsyncClient", _FakeAsyncClient)
-
     _, result = await create_server().call_tool("list_metrics", {})
-    assert [m["informational"] for m in result["result"]] == [False]
+    return {m["name"]: m["informational"] for m in result["result"]}
+
+
+async def test_list_metrics_passes_the_informational_field_through(monkeypatch):
+    served = [_metric("a", informational=True), _metric("tool_call_count_v1", informational=False)]
+    assert await _list_metrics_from(monkeypatch, served) == {"a": True, "tool_call_count_v1": False}
+
+
+async def test_list_metrics_reads_a_server_without_the_informational_field(monkeypatch):
+    served = [_metric("tool_call_count_v1"), _metric("tool_trajectory_avg_score")]
+    assert await _list_metrics_from(monkeypatch, served) == {
+        "tool_call_count_v1": True,
+        "tool_trajectory_avg_score": False,
+    }
