@@ -181,7 +181,9 @@ type Metric struct {
 	// Needs rubrics, from the evaluator or the eval set.
 	RequiresRubrics bool `protobuf:"varint,7,opt,name=requires_rubrics,json=requiresRubrics,proto3" json:"requires_rubrics,omitempty"`
 	// Usable with recorded traces.
-	Working       bool `protobuf:"varint,8,opt,name=working,proto3" json:"working,omitempty"`
+	Working bool `protobuf:"varint,8,opt,name=working,proto3" json:"working,omitempty"`
+	// Reports a value and never passes or fails, so it takes no threshold.
+	Informational bool `protobuf:"varint,9,opt,name=informational,proto3" json:"informational,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -268,6 +270,13 @@ func (x *Metric) GetRequiresRubrics() bool {
 func (x *Metric) GetWorking() bool {
 	if x != nil {
 		return x.Working
+	}
+	return false
+}
+
+func (x *Metric) GetInformational() bool {
+	if x != nil {
+		return x.Informational
 	}
 	return false
 }
@@ -1775,7 +1784,7 @@ var File_agentevals_api_v1alpha1_evaluation_proto protoreflect.FileDescriptor
 const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"\n" +
 	"(agentevals/api/v1alpha1/evaluation.proto\x12\x17agentevals.api.v1alpha1\x1a$agentevals/api/v1alpha1/common.proto\x1a\x1cgoogle/protobuf/struct.proto\"\x14\n" +
-	"\x12ListMetricsRequest\"\x91\x02\n" +
+	"\x12ListMetricsRequest\"\xb7\x02\n" +
 	"\x06Metric\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bcategory\x18\x02 \x01(\tR\bcategory\x12 \n" +
@@ -1784,7 +1793,8 @@ const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"\frequires_llm\x18\x05 \x01(\bR\vrequiresLlm\x12!\n" +
 	"\frequires_gcp\x18\x06 \x01(\bR\vrequiresGcp\x12)\n" +
 	"\x10requires_rubrics\x18\a \x01(\bR\x0frequiresRubrics\x12\x18\n" +
-	"\aworking\x18\b \x01(\bR\aworking\"\x9c\x01\n" +
+	"\aworking\x18\b \x01(\bR\aworking\x12$\n" +
+	"\rinformational\x18\t \x01(\bR\rinformational\"\x9c\x01\n" +
 	"\x13ListMetricsResponse\x129\n" +
 	"\ametrics\x18\x01 \x03(\v2\x1f.agentevals.api.v1alpha1.MetricR\ametrics\x12J\n" +
 	"\rrubric_limits\x18\x02 \x01(\v2%.agentevals.api.v1alpha1.RubricLimitsR\frubricLimits\"{\n" +

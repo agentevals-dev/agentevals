@@ -212,6 +212,7 @@ class TestMetricInfoResponse:
             "requiresRubrics": False,
             "description": "Compares tool call sequences",
             "working": True,
+            "informational": False,
         }
         model = MetricInfoResponse(
             name=api_data["name"],
@@ -222,6 +223,7 @@ class TestMetricInfoResponse:
             requires_rubrics=api_data["requiresRubrics"],
             description=api_data["description"],
             working=api_data["working"],
+            informational=api_data["informational"],
         )
 
         assert model.name == "tool_trajectory_avg_score"
@@ -431,3 +433,41 @@ async def test_summarize_session_reads_the_live_otlp_export(monkeypatch):
     turn = summary["invocations"][0]
     assert (turn["user"], turn["response"]) == ("Roll a d20", "You rolled 7")
     assert turn["tool_calls"] == [{"tool": "roll_die", "args": {"sides": 20}}]
+
+
+async def test_list_metrics_reads_a_server_without_the_informational_field(monkeypatch):
+    old_metric = {
+        "name": "tool_trajectory_avg_score",
+        "category": "trajectory",
+        "requiresEvalSet": True,
+        "requiresLLM": False,
+        "requiresGCP": False,
+        "requiresRubrics": False,
+        "description": "Compares tool call sequences",
+        "working": True,
+    }
+
+    class _FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [old_metric], "error": None}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url, **kwargs):
+            return _FakeResponse()
+
+    monkeypatch.setattr("agentevals.mcp_server.httpx.AsyncClient", _FakeAsyncClient)
+
+    _, result = await create_server().call_tool("list_metrics", {})
+    assert [m["informational"] for m in result["result"]] == [False]

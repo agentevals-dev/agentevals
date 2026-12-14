@@ -28,6 +28,7 @@ class MetricInfoResponse(BaseModel):
     requires_rubrics: bool
     description: str
     working: bool
+    informational: bool
 
 
 class MetricScoreResponse(BaseModel):
@@ -183,6 +184,7 @@ def create_server(server_url: str | None = None, **fastmcp_kwargs: Any) -> FastM
             - requires_rubrics: whether rubric configuration is needed
             - description: what the metric measures
             - working: whether the metric is currently functional
+            - informational: whether the metric only reports a value and takes no threshold
 
         Common metrics:
             "tool_trajectory_avg_score": compares actual tool call sequences
@@ -206,6 +208,7 @@ def create_server(server_url: str | None = None, **fastmcp_kwargs: Any) -> FastM
                 requires_rubrics=m["requiresRubrics"],
                 description=m["description"],
                 working=m["working"],
+                informational=m.get("informational", False),
             )
             for m in data
         ]

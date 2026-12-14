@@ -63,6 +63,7 @@ class MetricInfo(CamelModel):
     requires_rubrics: bool
     description: str
     working: bool
+    informational: bool
 
 
 class EvalSetValidation(CamelModel):

@@ -34,6 +34,8 @@ message Metric {
   bool requires_rubrics = 7;
   // Usable with recorded traces.
   bool working = 8;
+  // Reports a value and never passes or fails, so it takes no threshold.
+  bool informational = 9;
 }
 
 message ListMetricsResponse {

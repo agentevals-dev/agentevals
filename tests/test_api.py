@@ -305,6 +305,7 @@ class TestModelSerialization:
             requires_rubrics=False,
             description="test",
             working=True,
+            informational=False,
         )
         dumped = m.model_dump(by_alias=True)
         assert "requiresLLM" in dumped
@@ -321,6 +322,7 @@ class TestModelSerialization:
             requires_rubrics=False,
             description="test",
             working=True,
+            informational=False,
         )
         dumped = m.model_dump(by_alias=True)
         assert "requiresGCP" in dumped
@@ -471,6 +473,7 @@ class TestMetricsEndpoint:
             assert "requiresGCP" in m
             assert "requiresEvalSet" in m
             assert "requiresRubrics" in m
+            assert "informational" in m
 
 
 # ---------------------------------------------------------------------------
