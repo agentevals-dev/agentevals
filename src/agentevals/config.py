@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
@@ -31,20 +30,12 @@ RUBRIC_METRIC_TYPES = {
     "rubric_based_multi_turn_trajectory_quality_v1": "TRAJECTORY_QUALITY",
 }
 
-
-@cache
-def informational_metrics() -> frozenset[str]:
-    """Metrics ADK marks as needing no threshold: they report a value with no pass or fail verdict.
-
-    ADK reports them as INFORMATIONAL and rejects a threshold. Imported lazily so loading a
-    config does not pull in ADK.
-    """
-    from google.adk.evaluation.metric_evaluator_registry import DEFAULT_METRIC_EVALUATOR_REGISTRY
-
-    return frozenset(
-        m.metric_name for m in DEFAULT_METRIC_EVALUATOR_REGISTRY.get_registered_metrics() if not m.requires_threshold
-    )
-
+# Metrics that report a value to track and never pass or fail, so they take no threshold. ADK
+# reports them as INFORMATIONAL and rejects a threshold. Kept as a constant because reading ADK's
+# metric registry loads every evaluator; a test holds it equal to ADK's requires_threshold flags.
+INFORMATIONAL_METRICS = frozenset(
+    {"tool_call_count_v1", "inference_call_count_v1", "token_usage_v1", "invocation_duration_v1"}
+)
 
 # Caps on the rubrics the judge gets per invocation. The config check here runs first.
 # builtin_metrics.attach_case_rubrics applies them again after eval set rubrics join.
@@ -173,7 +164,7 @@ class BuiltinMetricDef(BaseModel):
 
     @model_validator(mode="after")
     def _no_threshold_on_informational_metrics(self) -> BuiltinMetricDef:
-        if self.threshold is not None and self.name in informational_metrics():
+        if self.threshold is not None and self.name in INFORMATIONAL_METRICS:
             raise ValueError(
                 f"Built-in metric '{self.name}' reports a value and never passes or fails, so it takes no threshold"
             )
@@ -282,7 +273,7 @@ def make_builtin_evaluator_entries(
             BuiltinMetricDef(
                 name=name,
                 judge_model=judge_model,
-                threshold=None if threshold is None or name in informational_metrics() else threshold,
+                threshold=None if name in INFORMATIONAL_METRICS else threshold,
                 trajectory_match_type=trajectory_match_type,
             )
         )
@@ -307,7 +298,7 @@ def apply_builtin_overrides(
             payload = evaluator.model_dump(by_alias=False)
             if judge_model is not None:
                 payload["judge_model"] = judge_model
-            if threshold is not None and evaluator.name not in informational_metrics():
+            if threshold is not None and evaluator.name not in INFORMATIONAL_METRICS:
                 payload["threshold"] = threshold
             if trajectory_match_type is not None:
                 payload["trajectory_match_type"] = trajectory_match_type

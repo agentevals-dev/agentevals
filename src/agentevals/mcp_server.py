@@ -9,9 +9,9 @@ from mcp.server import FastMCP
 from pydantic import BaseModel, Field
 
 from agentevals.config import (
+    INFORMATIONAL_METRICS,
     EvalRunConfig,
     apply_builtin_overrides,
-    informational_metrics,
     make_builtin_evaluator_entries,
 )
 from agentevals.runner import run_evaluation
@@ -213,7 +213,7 @@ def create_server(server_url: str | None = None, **fastmcp_kwargs: Any) -> FastM
                 requires_rubrics=m["requiresRubrics"],
                 description=m["description"],
                 working=m["working"],
-                informational=m.get("informational", m["name"] in informational_metrics()),
+                informational=m.get("informational", m["name"] in INFORMATIONAL_METRICS),
             )
             for m in data
         ]

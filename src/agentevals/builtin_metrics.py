@@ -30,11 +30,11 @@ from google.adk.evaluation.eval_rubrics import Rubric, RubricContent
 from google.adk.evaluation.evaluator import EvaluationResult, Evaluator
 
 from .config import (
+    INFORMATIONAL_METRICS,
     MAX_RUBRIC_ID_LENGTH,
     MAX_RUBRIC_TEXT_LENGTH,
     MAX_RUBRICS_PER_INVOCATION,
     RUBRIC_METRIC_TYPES,
-    informational_metrics,
 )
 from .resolvers import get_resolved_credential
 
@@ -83,7 +83,7 @@ _METRIC_CATEGORIES = {
     "multi_turn_trajectory_quality_v1": "multi-turn",
     "multi_turn_tool_use_quality_v1": "multi-turn",
     "rubric_based_multi_turn_trajectory_quality_v1": "multi-turn",
-    **dict.fromkeys(informational_metrics(), "efficiency"),
+    **dict.fromkeys(INFORMATIONAL_METRICS, "efficiency"),
 }
 
 
@@ -122,7 +122,7 @@ def metric_catalog() -> list[MetricDescription]:
                 requires_gcp=name in METRICS_NEEDING_GCP,
                 requires_rubrics=rubrics,
                 working=not rubrics or name in RUBRIC_METRIC_TYPES,
-                informational=not metric.requires_threshold,
+                informational=name in INFORMATIONAL_METRICS,
             )
         )
     return out
@@ -419,7 +419,7 @@ def build_eval_metric(
     ``rubrics`` feed the ``rubric_based_*`` metrics' criterion: plain strings
     get positional ids, ADK ``Rubric`` objects are used as given.
     """
-    if metric_name in informational_metrics():
+    if metric_name in INFORMATIONAL_METRICS:
         return EvalMetric(metric_name=metric_name, threshold=threshold)
 
     effective_threshold = threshold if threshold is not None else 0.5
