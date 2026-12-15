@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from collections import Counter
 from pathlib import Path, PurePosixPath
@@ -61,15 +62,49 @@ class RubricDef(BaseModel):
         return value
 
 
-def _routes_to_litellm(model_id: str) -> bool:
-    """Whether ADK runs *model_id* through LiteLLM. An unknown model returns False and fails later at run time."""
+@functools.cache
+def keyed_openai_classes() -> dict[type, type]:
+    """Maps each ADK OpenAI class to a subclass that leaves the injected client out of saved results."""
+    from google.adk.integrations.openai import OpenAILlm, OpenAIResponsesLlm
+    from openai import AsyncOpenAI
+
+    class JudgeOpenAILlm(OpenAILlm):
+        client: AsyncOpenAI | None = Field(default=None, exclude=True, repr=False)
+
+    class JudgeOpenAIResponsesLlm(OpenAIResponsesLlm):
+        client: AsyncOpenAI | None = Field(default=None, exclude=True, repr=False)
+
+    return {OpenAILlm: JudgeOpenAILlm, OpenAIResponsesLlm: JudgeOpenAIResponsesLlm}
+
+
+def judge_kind(model_id: str | None) -> str | None:
+    """How a run key reaches the judge *model_id*: litellm, gemini, anthropic, openai or unsupported.
+
+    None means ADK does not know the id, so it fails later at run time. A None id is ADK's default judge.
+    """
+    from google.adk.evaluation.eval_metrics import JudgeModelOptions
+    from google.adk.models.anthropic_llm import AnthropicLlm
+    from google.adk.models.apigee_llm import ApigeeLlm
+    from google.adk.models.google_llm import Gemini
     from google.adk.models.lite_llm import LiteLlm
     from google.adk.models.registry import LLMRegistry
 
     try:
-        return issubclass(LLMRegistry().resolve(model_id), LiteLlm)
+        cls = LLMRegistry().resolve(model_id or JudgeModelOptions().judge_model)
     except ValueError:
-        return False
+        return None
+    if issubclass(cls, LiteLlm):
+        return "litellm"
+    if issubclass(cls, ApigeeLlm):
+        # Apigee calls its proxy with server credentials and ignores an injected client.
+        return "unsupported"
+    if issubclass(cls, Gemini):
+        return "gemini"
+    if issubclass(cls, AnthropicLlm):
+        return "anthropic"
+    if cls in keyed_openai_classes():
+        return "openai"
+    return "unsupported"
 
 
 class BuiltinMetricDef(BaseModel):
@@ -146,18 +181,31 @@ class BuiltinMetricDef(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _empty_api_version(self) -> BuiltinMetricDef:
-        if self.judge_api_version != "":
+    def _judge_takes_run_settings(self) -> BuiltinMetricDef:
+        if not self.credential_ref and self.judge_api_version is None:
             return self
-        if self.judge_model and _routes_to_litellm(self.judge_model):
+        kind = judge_kind(self.judge_model)
+        model = self.judge_model or "the default judge"
+        if self.credential_ref and kind == "unsupported":
             raise ValueError(
-                f"Built-in metric '{self.name}' sets an empty judge_api_version, which applies only to a Gemini judge. "
-                "Leave it unset, or set the version the provider needs."
+                f"Built-in metric '{self.name}' sets credential_ref, but judge model '{model}' cannot take a run key. "
+                "Use a provider-prefixed id that runs through LiteLLM, such as 'anthropic/<model>' or 'openai/<model>'."
             )
-        if not self.judge_base_url:
+        if self.judge_api_version == "":
+            if kind not in ("gemini", None):
+                raise ValueError(
+                    f"Built-in metric '{self.name}' sets an empty judge_api_version, which applies only to a Gemini "
+                    "judge. Leave it unset, or set the version the provider needs."
+                )
+            if not self.judge_base_url:
+                raise ValueError(
+                    f"Built-in metric '{self.name}' sets an empty judge_api_version, which needs a judge_base_url "
+                    "that already has the version"
+                )
+        elif self.judge_api_version is not None and self.credential_ref and kind in ("openai", "anthropic"):
             raise ValueError(
-                f"Built-in metric '{self.name}' sets an empty judge_api_version, which needs a judge_base_url "
-                "that already has the version"
+                f"Built-in metric '{self.name}' sets judge_api_version, but judge model '{model}' takes no API "
+                "version. Leave it unset."
             )
         return self
 

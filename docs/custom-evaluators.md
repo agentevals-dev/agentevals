@@ -96,7 +96,7 @@ Each evaluator entry in the `evaluators` list uses the following fields. The `ty
 | `name` | yes | | The metric, for example `tool_trajectory_avg_score` or `rubric_based_final_response_quality_v1` |
 | `type` | yes | | `builtin` |
 | `threshold` | no | `0.5` | Score at or above this value means PASSED |
-| `judge_model` | no | ADK default | Judge model for LLM-backed metrics |
+| `judge_model` | no | ADK default | Judge model for LLM-backed metrics. See [Judge model ids](#judge-model-ids) |
 | `trajectory_match_type` | no | `EXACT` | `EXACT`, `IN_ORDER` or `ANY_ORDER`, for `tool_trajectory_avg_score` |
 | `rubrics` | for `rubric_based_final_response_quality_v1`, `rubric_based_tool_use_quality_v1` and `rubric_based_multi_turn_trajectory_quality_v1` | | A list of `{id, text}` mappings, or plain strings (given positional ids `rubric_0`, `rubric_1`, ...). Ids must be unique. A metric takes at most 20 rubrics, each with an id of at most 128 characters and at most 1000 characters of text. The same limits apply to each judged invocation, counting config, eval case and invocation rubrics together. Config rubrics have no `type` field. Other metrics reject `rubrics` |
 | `credential_ref` | no | | Name of a credential the judge key is resolved from (API runs) |
@@ -107,9 +107,22 @@ Each of these metrics requires an applicable rubric for each evaluated invocatio
 
 The informational metrics `tool_call_count_v1`, `inference_call_count_v1`, `token_usage_v1` and `invocation_duration_v1` report a value and never pass or fail, so they reject `threshold`.
 
+#### Judge model ids
+
+With `credential_ref`, the judge calls the provider with the run's key, never a key from the server environment. These `judge_model` forms take a run key:
+
+| Form | Example | Called through |
+|---|---|---|
+| `gemini-*` | `gemini-2.5-flash` | ADK's Gemini model |
+| `gpt-*` or `o<N>-*` | `gpt-4o-mini` | ADK's OpenAI model |
+| `claude-*` | `claude-haiku-4-5-20251001` | ADK's Anthropic model, on the Anthropic API |
+| `<provider>/<model>` | `openai/gpt-4o-mini`, `azure/my-deployment`, `anthropic/claude-haiku-4-5-20251001` | LiteLLM |
+
+The `<provider>` must be one that ADK sends to LiteLLM, for example `openai`, `azure`, `anthropic`, `bedrock`, `vertex_ai`, `mistral` or `ollama`. Without `credential_ref`, ADK serves a bare `claude-*` id through Vertex AI. With it, the id must be an Anthropic API model name, not a Vertex one such as `claude-3-5-sonnet-v2@20241022`. A bare `o3` is not a known id. Use `openai/o3`. With `credential_ref`, the config is refused when ADK knows the `judge_model` and it cannot take a run key.
+
 #### Judge endpoint
 
-By default, the judge calls the provider's public API, for example `https://generativelanguage.googleapis.com` for Gemini. Set `judge_base_url` to call another address, such as a company gateway. An Azure OpenAI judge needs it, because each Azure resource has its own address. Set `judge_api_version` when the endpoint needs a specific API version. Both fields work only when the judge key comes from `credential_ref`. Without `credential_ref`, the judge uses the provider's default settings and ignores both fields.
+By default, the judge calls the provider's public API, for example `https://generativelanguage.googleapis.com` for Gemini. Set `judge_base_url` to call another address, such as a company gateway. An Azure OpenAI judge needs it, because each Azure resource has its own address. Set `judge_api_version` when the endpoint needs a specific API version. It applies to Gemini and `<provider>/<model>` judges. ADK's OpenAI and Anthropic models take no version. The Anthropic client sends the key as `Authorization: Bearer`, so a gateway must accept that header. Both fields work only when the judge key comes from `credential_ref`. Without `credential_ref`, the judge uses the provider's default settings and ignores both fields. When `judge_base_url` is unset, a base URL variable in the server environment, such as `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL`, still sets the address. With `credential_ref`, a bare `gpt-*` or `claude-*` judge does not send the server's `OPENAI_CUSTOM_HEADERS`, `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_ORG_ID` or `OPENAI_PROJECT_ID`, because these can hold the server's own credentials. A gateway that needs extra headers on these requests does not get them.
 
 For a Gemini judge, the request URL is the base URL, then the API version, then the model path. Put the version in only one of the two fields:
 
