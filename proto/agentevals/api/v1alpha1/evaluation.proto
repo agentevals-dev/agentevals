@@ -34,7 +34,7 @@ message Metric {
   bool requires_rubrics = 7;
   // Usable with recorded traces.
   bool working = 8;
-  // Reports a value and never passes or fails, so it takes no threshold.
+  // Reports a value with no pass or fail verdict. A threshold is refused.
   bool informational = 9;
 }
 

@@ -15,9 +15,9 @@ from google.adk.evaluation.eval_case import get_all_tool_calls
 from agentevals.adk_bridge import model_call_events, to_adk_invocation
 from agentevals.builtin_metrics import _to_invocation_events, evaluate_builtin_metric, metric_catalog
 from agentevals.config import (
-    INFORMATIONAL_METRICS,
     BuiltinMetricDef,
     apply_builtin_overrides,
+    informational_metrics,
     make_builtin_evaluator_entries,
 )
 from agentevals.custom_evaluators import evaluate_custom_evaluator
@@ -26,6 +26,9 @@ from agentevals.genai.model import LlmCall, ToolCall, Turn, Usage
 from agentevals.loader import load_traces
 from agentevals.otel.model import SpanRef
 
+INFORMATIONAL_METRICS = frozenset(
+    {"tool_call_count_v1", "inference_call_count_v1", "token_usage_v1", "invocation_duration_v1"}
+)
 HELM_TRACE = os.path.join(os.path.dirname(__file__), "..", "samples", "helm.json")
 
 T0 = 1_700_000_000_000_000_000
@@ -111,7 +114,8 @@ class TestConfig:
             INFORMATIONAL_METRICS, "efficiency"
         )
 
-    def test_the_catalog_marks_only_them_informational(self):
+    def test_adk_marks_only_them_informational(self):
+        assert informational_metrics() == INFORMATIONAL_METRICS
         assert {m.name for m in metric_catalog() if m.informational} == INFORMATIONAL_METRICS
 
 

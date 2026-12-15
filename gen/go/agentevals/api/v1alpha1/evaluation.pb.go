@@ -182,7 +182,7 @@ type Metric struct {
 	RequiresRubrics bool `protobuf:"varint,7,opt,name=requires_rubrics,json=requiresRubrics,proto3" json:"requires_rubrics,omitempty"`
 	// Usable with recorded traces.
 	Working bool `protobuf:"varint,8,opt,name=working,proto3" json:"working,omitempty"`
-	// Reports a value and never passes or fails, so it takes no threshold.
+	// Reports a value with no pass or fail verdict. A threshold is refused.
 	Informational bool `protobuf:"varint,9,opt,name=informational,proto3" json:"informational,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

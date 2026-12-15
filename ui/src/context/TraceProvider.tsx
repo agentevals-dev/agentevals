@@ -139,7 +139,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
             judgeModel: state.judgeModel,
             threshold: state.threshold,
             trajectoryMatchType: state.trajectoryMatchType,
-            metrics: await loadMetrics().catch(() => []),
+            metrics: await loadMetrics(),
           });
 
           await evaluateTracesStreaming(

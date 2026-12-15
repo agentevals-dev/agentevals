@@ -42,12 +42,7 @@ from agentevals.api.v1alpha1 import (
     views_pb2,
 )
 from agentevals.builtin_metrics import metric_catalog
-from agentevals.config import (
-    INFORMATIONAL_METRICS,
-    MAX_RUBRIC_ID_LENGTH,
-    MAX_RUBRIC_TEXT_LENGTH,
-    MAX_RUBRICS_PER_INVOCATION,
-)
+from agentevals.config import MAX_RUBRIC_ID_LENGTH, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRICS_PER_INVOCATION
 from agentevals.otel.decode import decode_json_document
 from agentevals.run.service import RunService
 from agentevals.storage.models import Result, ResultStatus, Run, RunSpec, RunStatus, TraceTarget
@@ -387,7 +382,7 @@ class TestEvaluation:
             evaluation_pb2.ListMetricsRequest()
         )
         assert [m.name for m in response.metrics] == [m.name for m in metric_catalog()]
-        assert {m.name for m in response.metrics if m.informational} == INFORMATIONAL_METRICS
+        assert [m.informational for m in response.metrics] == [m.informational for m in metric_catalog()]
         assert (
             response.rubric_limits.max_rubrics,
             response.rubric_limits.max_text_length,
