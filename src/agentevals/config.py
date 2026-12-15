@@ -32,7 +32,8 @@ RUBRIC_METRIC_TYPES = {
 }
 
 # Metrics that report a value to track and never pass or fail, so they take no threshold. ADK
-# reports them as INFORMATIONAL and rejects a threshold.
+# reports them as INFORMATIONAL and rejects a threshold. Kept as a constant because reading ADK's
+# metric registry loads every evaluator; a test holds it equal to ADK's requires_threshold flags.
 INFORMATIONAL_METRICS = frozenset(
     {"tool_call_count_v1", "inference_call_count_v1", "token_usage_v1", "invocation_duration_v1"}
 )

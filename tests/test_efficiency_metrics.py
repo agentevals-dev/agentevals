@@ -114,6 +114,12 @@ class TestConfig:
     def test_the_catalog_marks_only_them_informational(self):
         assert {m.name for m in metric_catalog() if m.informational} == INFORMATIONAL_METRICS
 
+    def test_adk_marks_only_them_as_needing_no_threshold(self):
+        from google.adk.evaluation.metric_evaluator_registry import DEFAULT_METRIC_EVALUATOR_REGISTRY
+
+        registered = DEFAULT_METRIC_EVALUATOR_REGISTRY.get_registered_metrics()
+        assert {m.metric_name for m in registered if not m.requires_threshold} == INFORMATIONAL_METRICS
+
 
 class TestDurations:
     def test_a_wrapper_around_the_tool_does_not_hide_tool_time(self):
