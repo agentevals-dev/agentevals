@@ -35,6 +35,8 @@ from .config import (
     MAX_RUBRIC_TEXT_LENGTH,
     MAX_RUBRICS_PER_INVOCATION,
     RUBRIC_METRIC_TYPES,
+    judge_kind,
+    keyed_openai_classes,
 )
 from .resolvers import get_resolved_credential
 
@@ -513,30 +515,52 @@ def get_evaluator(eval_metric: EvalMetric) -> Evaluator:
     return DEFAULT_METRIC_EVALUATOR_REGISTRY.get_evaluator(eval_metric)
 
 
+def _without_server_headers(client: Any) -> Any:
+    """Drops the headers the SDK read from the server's *_CUSTOM_HEADERS env, which can hold the server's keys.
+    A copy() or with_options() reads the env again, also OPENAI_ORG_ID and OPENAI_PROJECT_ID."""
+    client._custom_headers = {}
+    return client
+
+
+def _run_key_openai_client(client: Any) -> Any:
+    """Drops the server's custom headers, org and project from an OpenAI SDK *client* built with a run key."""
+    # The SDK read org and project from the server's OPENAI_ORG_ID and OPENAI_PROJECT_ID.
+    client.organization = client.project = None
+    return _without_server_headers(client)
+
+
 def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None, api_version: str | None = None):
-    """Build a judge ``BaseLlm`` carrying *api_key* directly, instead of reading it from env.
+    """Build the judge model for *model_id* with *api_key* in place of env.
 
-    LiteLlm-backed providers take ``api_key`` (and optional ``base_url``) as constructor
-    kwargs that forward into every ``litellm.acompletion`` call. The Gemini-native model
-    class takes no ``api_key``; its cached ``google.genai`` client is replaced with one
-    built from the resolved key.
-
-    Routing is by ADK's ``LLMRegistry`` class resolution, which is authoritative: the
-    evaluator already resolved this same *model_id* to a model class when ``_setup_auto_rater``
-    ran at construction, so this lookup cannot disagree or fail here.
+    Raises ValueError for a class that cannot take a run key, so a judge never falls back to Gemini.
     """
     from google.adk.models.lite_llm import LiteLlm
     from google.adk.models.registry import LLMRegistry
 
-    if issubclass(LLMRegistry().resolve(model_id), LiteLlm):
+    kind = judge_kind(model_id)
+    if kind == "litellm":
         kwargs: dict[str, Any] = {"api_key": api_key}
         if base_url:
             kwargs["base_url"] = base_url
         if api_version:
             kwargs["api_version"] = api_version
         return LiteLlm(model=model_id, **kwargs)
+    if kind == "anthropic":
+        from anthropic import AsyncAnthropic
+        from google.adk.models.anthropic_llm import AnthropicLlm
 
-    from google.adk.models.google_llm import Gemini
+        # ADK resolves a bare claude-* to Vertex Claude, which takes no key, so call the Anthropic API.
+        client = _without_server_headers(AsyncAnthropic(api_key=api_key, base_url=base_url or None))
+        return AnthropicLlm(model=model_id, client=client)
+    cls = LLMRegistry().resolve(model_id)
+    if kind == "openai":
+        from openai import AsyncOpenAI
+
+        client = _run_key_openai_client(AsyncOpenAI(api_key=api_key, base_url=base_url or None))
+        return keyed_openai_classes()[cls](model=model_id, client=client)
+    if kind != "gemini":
+        raise ValueError(f"Judge model '{model_id}' cannot take a run key")
+
     from google.genai import Client
     from google.genai import types as genai_types
 
@@ -544,7 +568,7 @@ def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None,
     if base_url or api_version is not None:
         # None keeps the SDK default version (v1beta). An empty string sends none.
         client_kwargs["http_options"] = genai_types.HttpOptions(base_url=base_url, api_version=api_version)
-    return Gemini(model=model_id, client=Client(**client_kwargs))
+    return cls(model=model_id, client=Client(**client_kwargs))
 
 
 def _inject_judge_credential(
@@ -669,12 +693,12 @@ async def evaluate_builtin_metric(
 
         if credential_ref:
             api_key = get_resolved_credential(credential_ref)
-            if api_key is None:
+            if not api_key:
                 return MetricResult(
                     metric_name=metric_name,
                     error=(
                         f"Metric '{metric_name}' references credential '{credential_ref}', "
-                        f"which was not provided in the run's credentialRefs."
+                        f"which is missing or empty in the run's credentialRefs."
                     ),
                 )
             _inject_judge_credential(evaluator, api_key, judge_base_url, judge_api_version)
