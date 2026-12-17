@@ -141,6 +141,23 @@ helm-package: helm-cleanup
 helm-publish: helm-package
 	helm push "$(HELM_DIST_FOLDER)/agentevals-$(HELM_CHART_VERSION).tgz" "$(HELM_CHART_OCI_URL)"
 
+# Telemetry registry. Weaver runs at the version in telemetry/versions.env and fetches the pinned
+# upstream semantic conventions, so these targets need Docker (or that exact weaver) and network.
+TELEMETRY_GENERATED := src/agentevals/genai/_semconv.py
+
+.PHONY: telemetry-generate
+telemetry-generate:
+	telemetry/weaver.sh registry generate -r telemetry/registry --v2 --policy telemetry/policies \
+		-t telemetry/templates python $(dir $(TELEMETRY_GENERATED))
+
+.PHONY: telemetry-check
+telemetry-check: telemetry-generate
+	@if test -n "$$(git status --porcelain -- $(TELEMETRY_GENERATED))"; then \
+		echo "Generated telemetry constants are out of date, run make telemetry-generate:"; \
+		git --no-pager diff --stat -- $(TELEMETRY_GENERATED); \
+		exit 1; \
+	fi
+
 # Protobuf contract. buf runs through npx so no Go toolchain is needed; regenerating spends
 # Buf Schema Registry remote plugin requests, which are rate limited.
 BUF ?= npx --yes @bufbuild/buf@1.72.0

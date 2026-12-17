@@ -44,7 +44,7 @@ def test_agent_span_with_error_status_and_no_work_is_a_failed_turn():
 
 def test_error_status_without_error_type_gets_the_fallback_type():
     [turn] = extract_conversation(_traces(_failed_agent())).turns
-    assert (turn.status, turn.error_type) == ("error", sc.ERROR_TYPE_OTHER)
+    assert (turn.status, turn.error_type) == ("error", sc.ErrorTypeValues.OTHER)
 
 
 def test_error_type_alone_marks_the_anchor_as_failed():

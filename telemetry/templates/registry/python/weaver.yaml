@@ -1,0 +1,25 @@
+templates:
+  - pattern: _semconv.py.j2
+    file_name: _semconv.py
+    application_mode: single
+    filter: >
+      def pascal: [splits("[._]")] | map((.[0:1] | ascii_upcase) + .[1:]) | join("");
+      def text: (. // "") | gsub("\\s+"; " ") | sub(" $"; "") | gsub("\\\\"; "\\\\");
+      def const: gsub("[.-]"; "_") | ascii_upcase;
+      ((.registry.events + .refinements.events) | map(.name)) as $events
+      | ([.registry.attributes[]]
+       + [.registry.attribute_groups[].attributes[]]
+       + [(.registry.entities + .refinements.entities)[] | (.identity + .description)[]]
+       + [(.registry.spans + .refinements.spans + .registry.events + .refinements.events)[] | .attributes[]])
+      | map(select(.deprecated == null))
+      | unique_by(.key)
+      | {
+          attributes: map({key, name: (.key | const), brief: (.brief | text)}),
+          enums: map(select(.type.members? != null) | {
+            key,
+            name: (.key | const),
+            pyclass: ((.key | pascal) + "Values"),
+            members: [.type.members[] | select(.deprecated == null) | {value, name: (.id | const), brief: (.brief | text)}]
+          }),
+          events: ($events | unique | map({key: ., name: ((. | const) + "_EVENT")}))
+        }

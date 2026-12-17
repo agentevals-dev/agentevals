@@ -48,18 +48,23 @@ ADK_SESSION_ID = "gcp.vertex.agent.session_id"
 ADK_MERGED_TOOL_NAME = "(merged tools)"
 ADK_MERGED_SPAN_NAME = "execute_tool (merged)"
 
-MESSAGE_KEYS = (sc.INPUT_MESSAGES, sc.OUTPUT_MESSAGES, sc.SYSTEM_INSTRUCTIONS, sc.TOOL_DEFINITIONS)
+MESSAGE_KEYS = (
+    sc.GEN_AI_INPUT_MESSAGES,
+    sc.GEN_AI_OUTPUT_MESSAGES,
+    sc.GEN_AI_SYSTEM_INSTRUCTIONS,
+    sc.GEN_AI_TOOL_DEFINITIONS,
+)
 DETAILS_SCALAR_KEYS = (
-    sc.REQUEST_MODEL,
-    sc.RESPONSE_MODEL,
-    sc.RESPONSE_ID,
-    sc.RESPONSE_FINISH_REASONS,
-    sc.PROVIDER_NAME,
-    sc.USAGE_INPUT_TOKENS,
-    sc.USAGE_OUTPUT_TOKENS,
-    sc.USAGE_CACHE_READ_INPUT_TOKENS,
-    sc.USAGE_CACHE_WRITE_INPUT_TOKENS,
-    sc.USAGE_REASONING_OUTPUT_TOKENS,
+    sc.GEN_AI_REQUEST_MODEL,
+    sc.GEN_AI_RESPONSE_MODEL,
+    sc.GEN_AI_RESPONSE_ID,
+    sc.GEN_AI_RESPONSE_FINISH_REASONS,
+    sc.GEN_AI_PROVIDER_NAME,
+    sc.GEN_AI_USAGE_INPUT_TOKENS,
+    sc.GEN_AI_USAGE_OUTPUT_TOKENS,
+    sc.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS,
+    sc.GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS,
+    sc.GEN_AI_USAGE_REASONING_OUTPUT_TOKENS,
 )
 
 
@@ -88,9 +93,9 @@ def _is_adk(span: Span) -> bool:
 def _parse_message_key(key: str, value: Any) -> list | None:
     if value is None:
         return None
-    if key == sc.SYSTEM_INSTRUCTIONS:
+    if key == sc.GEN_AI_SYSTEM_INSTRUCTIONS:
         return parse_parts(value)
-    if key == sc.TOOL_DEFINITIONS:
+    if key == sc.GEN_AI_TOOL_DEFINITIONS:
         data = parse_json_value(value)
         data = [data] if isinstance(data, Mapping) else data
         defs = [dict(d) for d in data if isinstance(d, Mapping)] if isinstance(data, list) else []
@@ -127,7 +132,7 @@ def _event_attrs(span: Span, logs: Sequence[LogRecord], name: str) -> list[tuple
 
 
 def _apply_details(f: _Filler, span: Span, logs: Sequence[LogRecord]) -> None:
-    for where, attrs in _event_attrs(span, logs, sc.EVENT_INFERENCE_DETAILS):
+    for where, attrs in _event_attrs(span, logs, sc.GEN_AI_CLIENT_INFERENCE_OPERATION_DETAILS_EVENT):
         for key in MESSAGE_KEYS:
             f.fill(key, _parse_message_key(key, attrs.get(key)), f"details_{where}")
         for key in DETAILS_SCALAR_KEYS:
@@ -160,23 +165,23 @@ def _legacy_event_messages(span: Span, logs: Sequence[LogRecord]) -> tuple[list,
     for name, raw in events:
         body = _body(raw)
         content = body.get("content")
-        if name == sc.EVENT_SYSTEM_MESSAGE:
+        if name == sc.GEN_AI_SYSTEM_MESSAGE_EVENT:
             system.extend(content_to_parts(content))
-        elif name == sc.EVENT_USER_MESSAGE:
+        elif name == sc.GEN_AI_USER_MESSAGE_EVENT:
             message = (
                 google_content_to_message(content) if isinstance(content, Mapping) and "parts" in content else None
             )
             inputs.append(message or {"role": "user", "parts": content_to_parts(content)})
-        elif name == sc.EVENT_ASSISTANT_MESSAGE:
+        elif name == sc.GEN_AI_ASSISTANT_MESSAGE_EVENT:
             parts = content_to_parts(content) + openai_tool_calls_to_parts(body.get("tool_calls"))
             inputs.append({"role": "assistant", "parts": parts})
-        elif name == sc.EVENT_TOOL_MESSAGE:
+        elif name == sc.GEN_AI_TOOL_MESSAGE_EVENT:
             parsed = parse_json_value(content) if isinstance(content, str) else content
             response = content if parsed is None else parsed
             inputs.append(
                 {"role": "tool", "parts": [{"type": "tool_call_response", "id": body.get("id"), "response": response}]}
             )
-        elif name == sc.EVENT_CHOICE:
+        elif name == sc.GEN_AI_CHOICE_EVENT:
             message = body.get("message") if isinstance(body.get("message"), Mapping) else None
             if message is not None:
                 parts = content_to_parts(message.get("content")) + openai_tool_calls_to_parts(message.get("tool_calls"))
@@ -193,11 +198,11 @@ def _legacy_event_messages(span: Span, logs: Sequence[LogRecord]) -> tuple[list,
 
 def _apply_legacy_events(f: _Filler, span: Span, logs: Sequence[LogRecord]) -> None:
     system, inputs, outputs = _legacy_event_messages(span, logs)
-    f.fill(sc.SYSTEM_INSTRUCTIONS, parse_parts(system) if system else None, "legacy_events")
-    f.fill(sc.INPUT_MESSAGES, parse_messages(inputs) if inputs else None, "legacy_events")
-    f.fill(sc.OUTPUT_MESSAGES, parse_messages(outputs) if outputs else None, "legacy_events")
+    f.fill(sc.GEN_AI_SYSTEM_INSTRUCTIONS, parse_parts(system) if system else None, "legacy_events")
+    f.fill(sc.GEN_AI_INPUT_MESSAGES, parse_messages(inputs) if inputs else None, "legacy_events")
+    f.fill(sc.GEN_AI_OUTPUT_MESSAGES, parse_messages(outputs) if outputs else None, "legacy_events")
     reasons = [m["finish_reason"] for m in outputs if isinstance(m.get("finish_reason"), str)]
-    f.fill(sc.RESPONSE_FINISH_REASONS, [r.lower() for r in reasons] or None, "legacy_events")
+    f.fill(sc.GEN_AI_RESPONSE_FINISH_REASONS, [r.lower() for r in reasons] or None, "legacy_events")
 
 
 def _apply_adk(f: _Filler, raw: Mapping[str, Any]) -> None:
@@ -206,7 +211,7 @@ def _apply_adk(f: _Filler, raw: Mapping[str, Any]) -> None:
         contents = request.get("contents")
         if isinstance(contents, list):
             messages = [m for m in (google_content_to_message(c) for c in contents) if m and m["parts"]]
-            f.fill(sc.INPUT_MESSAGES, parse_messages(messages) if messages else None, "adk")
+            f.fill(sc.GEN_AI_INPUT_MESSAGES, parse_messages(messages) if messages else None, "adk")
         config = request.get("config") if isinstance(request.get("config"), Mapping) else {}
         instruction = config.get("system_instruction")
         if isinstance(instruction, Mapping):
@@ -215,7 +220,7 @@ def _apply_adk(f: _Filler, raw: Mapping[str, Any]) -> None:
             instruction_parts = [text_part(instruction)]
         else:
             instruction_parts = []
-        f.fill(sc.SYSTEM_INSTRUCTIONS, instruction_parts or None, "adk")
+        f.fill(sc.GEN_AI_SYSTEM_INSTRUCTIONS, instruction_parts or None, "adk")
         tools = []
         for entry in config.get("tools") or []:
             for decl in (entry.get("function_declarations") or []) if isinstance(entry, Mapping) else []:
@@ -228,25 +233,25 @@ def _apply_adk(f: _Filler, raw: Mapping[str, Any]) -> None:
                             "parameters": decl.get("parameters") or decl.get("parameters_json_schema"),
                         }
                     )
-        f.fill(sc.TOOL_DEFINITIONS, tools or None, "adk")
+        f.fill(sc.GEN_AI_TOOL_DEFINITIONS, tools or None, "adk")
         if isinstance(request.get("model"), str):
-            f.fill(sc.REQUEST_MODEL, request["model"], "adk")
+            f.fill(sc.GEN_AI_REQUEST_MODEL, request["model"], "adk")
 
     response = parse_json_value(raw.get(ADK_LLM_RESPONSE))
     if isinstance(response, Mapping):
         message = google_content_to_message(response.get("content"), default_role="assistant")
         if message and message["parts"]:
-            f.fill(sc.OUTPUT_MESSAGES, parse_messages([message]), "adk")
+            f.fill(sc.GEN_AI_OUTPUT_MESSAGES, parse_messages([message]), "adk")
         if isinstance(response.get("finish_reason"), str):
-            f.fill(sc.RESPONSE_FINISH_REASONS, [response["finish_reason"].lower()], "adk")
+            f.fill(sc.GEN_AI_RESPONSE_FINISH_REASONS, [response["finish_reason"].lower()], "adk")
         if isinstance(response.get("model_version"), str):
-            f.fill(sc.RESPONSE_MODEL, response["model_version"], "adk")
+            f.fill(sc.GEN_AI_RESPONSE_MODEL, response["model_version"], "adk")
         usage = response.get("usage_metadata") if isinstance(response.get("usage_metadata"), Mapping) else {}
         for src, dst in (
-            ("prompt_token_count", sc.USAGE_INPUT_TOKENS),
-            ("candidates_token_count", sc.USAGE_OUTPUT_TOKENS),
-            ("cached_content_token_count", sc.USAGE_CACHE_READ_INPUT_TOKENS),
-            ("thoughts_token_count", sc.USAGE_REASONING_OUTPUT_TOKENS),
+            ("prompt_token_count", sc.GEN_AI_USAGE_INPUT_TOKENS),
+            ("candidates_token_count", sc.GEN_AI_USAGE_OUTPUT_TOKENS),
+            ("cached_content_token_count", sc.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS),
+            ("thoughts_token_count", sc.GEN_AI_USAGE_REASONING_OUTPUT_TOKENS),
         ):
             if isinstance(usage.get(src), int):
                 f.fill(dst, usage[src], "adk")
@@ -254,13 +259,13 @@ def _apply_adk(f: _Filler, raw: Mapping[str, Any]) -> None:
     args = raw.get(ADK_TOOL_ARGS)
     if args is not None and args != "N/A":
         parsed = parse_json_value(args)
-        f.fill(sc.TOOL_CALL_ARGUMENTS, args if parsed is None else parsed, "adk")
+        f.fill(sc.GEN_AI_TOOL_CALL_ARGUMENTS, args if parsed is None else parsed, "adk")
     result = raw.get(ADK_TOOL_RESPONSE)
     if result is not None:
         parsed = parse_json_value(result)
         value = result if parsed is None else parsed
         if not _is_tool_placeholder(value):
-            f.fill(sc.TOOL_CALL_RESULT, value, "adk")
+            f.fill(sc.GEN_AI_TOOL_CALL_RESULT, value, "adk")
 
 
 def _is_tool_placeholder(value: Any) -> bool:
@@ -279,7 +284,10 @@ def _legacy_indexed(f: _Filler, raw: Mapping[str, Any]) -> None:
     kagent release emits it (kagent#2907, "Moving Python off OpenLLMetry") and the Collector
     ``gen_ai_normalizer`` is the documented path for OpenLLMetry producers.
     """
-    for prefix, key in (("gen_ai.prompt.", sc.INPUT_MESSAGES), ("gen_ai.completion.", sc.OUTPUT_MESSAGES)):
+    for prefix, key in (
+        ("gen_ai.prompt.", sc.GEN_AI_INPUT_MESSAGES),
+        ("gen_ai.completion.", sc.GEN_AI_OUTPUT_MESSAGES),
+    ):
         if not f.missing(key):
             continue
         by_index: dict[int, dict[str, Any]] = {}
@@ -333,17 +341,21 @@ def _legacy_indexed(f: _Filler, raw: Mapping[str, Any]) -> None:
 
 
 def _operation(span: Span, is_adk: bool) -> str | None:
-    op = attr_str(span.attributes, sc.OPERATION_NAME)
+    op = attr_str(span.attributes, sc.GEN_AI_OPERATION_NAME)
     if op:
         return op
     if is_adk:
         if span.name == "call_llm":
-            return sc.OP_GENERATE_CONTENT
+            return sc.GenAiOperationNameValues.GENERATE_CONTENT
         if span.name == "invocation":
-            return sc.OP_INVOKE_WORKFLOW
+            return sc.GenAiOperationNameValues.INVOKE_WORKFLOW
     raw = span.attributes
-    if raw.get(sc.REQUEST_MODEL) and (raw.get("gen_ai.system") or raw.get(sc.PROVIDER_NAME)) and _records_a_call(raw):
-        return sc.OP_CHAT
+    if (
+        raw.get(sc.GEN_AI_REQUEST_MODEL)
+        and (raw.get("gen_ai.system") or raw.get(sc.GEN_AI_PROVIDER_NAME))
+        and _records_a_call(raw)
+    ):
+        return sc.GenAiOperationNameValues.CHAT
     return None
 
 
@@ -353,7 +365,9 @@ _CALL_RECORD_PREFIXES = ("gen_ai.usage.", "gen_ai.prompt.", "gen_ai.completion."
 def _records_a_call(raw: Mapping[str, Any]) -> bool:
     """Usage or messages on the span itself. Model and provider alone are identity: some producers
     copy their resource attributes onto every span, which would make each of them a model call."""
-    return any(k.startswith(_CALL_RECORD_PREFIXES) or k in (sc.INPUT_MESSAGES, sc.OUTPUT_MESSAGES) for k in raw)
+    return any(
+        k.startswith(_CALL_RECORD_PREFIXES) or k in (sc.GEN_AI_INPUT_MESSAGES, sc.GEN_AI_OUTPUT_MESSAGES) for k in raw
+    )
 
 
 def overlay(span: Span, logs: Sequence[LogRecord] = ()) -> SpanView:
@@ -368,7 +382,7 @@ def overlay(span: Span, logs: Sequence[LogRecord] = ()) -> SpanView:
         value = raw[alias]
         if alias == "gen_ai.system" and value in sc.FRAMEWORK_SYSTEM_VALUES:
             continue
-        if key == sc.RESPONSE_FINISH_REASONS and isinstance(value, str):
+        if key == sc.GEN_AI_RESPONSE_FINISH_REASONS and isinstance(value, str):
             value = [value]
         f.fill(key, value, f"alias:{alias}")
 
@@ -378,18 +392,18 @@ def overlay(span: Span, logs: Sequence[LogRecord] = ()) -> SpanView:
         _apply_adk(f, raw)
     _legacy_indexed(f, raw)
 
-    for key in (sc.TOOL_NAME, sc.TOOL_CALL_ID):
+    for key in (sc.GEN_AI_TOOL_NAME, sc.GEN_AI_TOOL_CALL_ID):
         if f.attrs.get(key) in sc.TOOL_PLACEHOLDERS:
             f.attrs.pop(key)
 
-    ignored = span.name == ADK_MERGED_SPAN_NAME or raw.get(sc.TOOL_NAME) == ADK_MERGED_TOOL_NAME
+    ignored = span.name == ADK_MERGED_SPAN_NAME or raw.get(sc.GEN_AI_TOOL_NAME) == ADK_MERGED_TOOL_NAME
     framework_ids = {}
     for key, label in ((ADK_INVOCATION_ID, "adk.invocation_id"), (ADK_SESSION_ID, "adk.session_id")):
         value = attr_str(raw, key)
         if value:
             framework_ids[label] = value
-    exception_event = any(e.name == sc.EVENT_OPERATION_EXCEPTION for e in span.events) or any(
-        r.event_name == sc.EVENT_OPERATION_EXCEPTION for r in logs
+    exception_event = any(e.name in sc.EXCEPTION_EVENTS for e in span.events) or any(
+        r.event_name in sc.EXCEPTION_EVENTS for r in logs
     )
     return SpanView(
         span=span,

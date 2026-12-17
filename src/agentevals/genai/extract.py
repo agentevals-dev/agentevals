@@ -100,11 +100,11 @@ def classify(view: SpanView) -> str:
     op = view.operation
     if op in sc.INFERENCE_OPERATIONS:
         return INFERENCE
-    if op == sc.OP_INVOKE_AGENT:
+    if op == sc.GenAiOperationNameValues.INVOKE_AGENT:
         return AGENT
-    if op == sc.OP_INVOKE_WORKFLOW:
+    if op == sc.GenAiOperationNameValues.INVOKE_WORKFLOW:
         return WORKFLOW
-    if op == sc.OP_EXECUTE_TOOL:
+    if op == sc.GenAiOperationNameValues.EXECUTE_TOOL:
         return TOOL
     if op:
         return OTHER
@@ -160,7 +160,7 @@ def analyze(trace: Trace) -> TraceAnalysis:
         node = info[sid]
         node.covered, node.inference_parent, node.under_tool = covered, inf_parent, under_tool
         node.tool_parent = tool_parent
-        own_agent = attr_str(node.view.attrs, sc.AGENT_NAME)
+        own_agent = attr_str(node.view.attrs, sc.GEN_AI_AGENT_NAME)
         if node.kind in AGENTIC and own_agent:
             agent_name = own_agent
         node.agent_name = agent_name or (own_agent if node.kind in (INFERENCE, TOOL) else None)
@@ -208,7 +208,7 @@ def analyze(trace: Trace) -> TraceAnalysis:
         kinds = {info[m].kind for m in members[span_id]}
         if span_id in agentic_anchors:
             view = info[span_id].view
-            has_messages = view.messages(sc.INPUT_MESSAGES) or view.messages(sc.OUTPUT_MESSAGES)
+            has_messages = view.messages(sc.GEN_AI_INPUT_MESSAGES) or view.messages(sc.GEN_AI_OUTPUT_MESSAGES)
             failed = _status(view.span) == "error" or attr_str(view.attrs, sc.ERROR_TYPE) is not None
             if INFERENCE in kinds or TOOL in kinds or has_messages or failed:
                 anchors.append(span_id)
@@ -225,11 +225,11 @@ def analyze(trace: Trace) -> TraceAnalysis:
 def _usage(view: SpanView) -> Usage | None:
     attrs = view.attrs
     values = {
-        "input_tokens": attr_int(attrs, sc.USAGE_INPUT_TOKENS),
-        "output_tokens": attr_int(attrs, sc.USAGE_OUTPUT_TOKENS),
-        "cache_read_input_tokens": attr_int(attrs, sc.USAGE_CACHE_READ_INPUT_TOKENS),
-        "cache_write_input_tokens": attr_int(attrs, sc.USAGE_CACHE_WRITE_INPUT_TOKENS),
-        "reasoning_output_tokens": attr_int(attrs, sc.USAGE_REASONING_OUTPUT_TOKENS),
+        "input_tokens": attr_int(attrs, sc.GEN_AI_USAGE_INPUT_TOKENS),
+        "output_tokens": attr_int(attrs, sc.GEN_AI_USAGE_OUTPUT_TOKENS),
+        "cache_read_input_tokens": attr_int(attrs, sc.GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS),
+        "cache_write_input_tokens": attr_int(attrs, sc.GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS),
+        "reasoning_output_tokens": attr_int(attrs, sc.GEN_AI_USAGE_REASONING_OUTPUT_TOKENS),
     }
     if values["input_tokens"] is None and values["output_tokens"] is None:
         return None
@@ -297,31 +297,31 @@ def _logical_call(analysis: TraceAnalysis, chain_ids: list[str]) -> LlmCall:
     if any(v.exception_event for v in chain) and status == "unset":
         status = "error"
     if status == "error" and not error_type:
-        error_type = sc.ERROR_TYPE_OTHER
+        error_type = sc.ErrorTypeValues.OTHER
     info = analysis.info[chain_ids[0]]
     finish = _first(
         chain,
         lambda v: (
-            v.attrs.get(sc.RESPONSE_FINISH_REASONS)
-            if isinstance(v.attrs.get(sc.RESPONSE_FINISH_REASONS), list)
+            v.attrs.get(sc.GEN_AI_RESPONSE_FINISH_REASONS)
+            if isinstance(v.attrs.get(sc.GEN_AI_RESPONSE_FINISH_REASONS), list)
             else None
         ),
     )
     return LlmCall(
         ref=leaf.span.ref,
         wrapper_ref=chain[-1].span.ref if len(chain) > 1 else None,
-        agent_name=info.agent_name or _first(chain, lambda v: attr_str(v.attrs, sc.AGENT_NAME)),
-        operation=leaf.operation or sc.OP_CHAT,
-        provider=_first(chain, lambda v: attr_str(v.attrs, sc.PROVIDER_NAME)),
-        request_model=_first(chain, lambda v: attr_str(v.attrs, sc.REQUEST_MODEL)),
-        response_model=_first(chain, lambda v: attr_str(v.attrs, sc.RESPONSE_MODEL)),
-        response_id=_first(chain, lambda v: attr_str(v.attrs, sc.RESPONSE_ID)),
+        agent_name=info.agent_name or _first(chain, lambda v: attr_str(v.attrs, sc.GEN_AI_AGENT_NAME)),
+        operation=leaf.operation or sc.GenAiOperationNameValues.CHAT,
+        provider=_first(chain, lambda v: attr_str(v.attrs, sc.GEN_AI_PROVIDER_NAME)),
+        request_model=_first(chain, lambda v: attr_str(v.attrs, sc.GEN_AI_REQUEST_MODEL)),
+        response_model=_first(chain, lambda v: attr_str(v.attrs, sc.GEN_AI_RESPONSE_MODEL)),
+        response_id=_first(chain, lambda v: attr_str(v.attrs, sc.GEN_AI_RESPONSE_ID)),
         usage=_first(chain, _usage),
         finish_reasons=[str(r) for r in finish or []],
-        system_instructions=_first(chain, lambda v: v.messages(sc.SYSTEM_INSTRUCTIONS)) or [],
-        input_messages=_first(chain, lambda v: v.messages(sc.INPUT_MESSAGES)) or [],
-        output_messages=_first(chain, lambda v: v.messages(sc.OUTPUT_MESSAGES)) or [],
-        tool_definitions=_first(chain, lambda v: v.messages(sc.TOOL_DEFINITIONS)) or [],
+        system_instructions=_first(chain, lambda v: v.messages(sc.GEN_AI_SYSTEM_INSTRUCTIONS)) or [],
+        input_messages=_first(chain, lambda v: v.messages(sc.GEN_AI_INPUT_MESSAGES)) or [],
+        output_messages=_first(chain, lambda v: v.messages(sc.GEN_AI_OUTPUT_MESSAGES)) or [],
+        tool_definitions=_first(chain, lambda v: v.messages(sc.GEN_AI_TOOL_DEFINITIONS)) or [],
         status=status,
         error_type=error_type,
         delegated=info.under_tool,
@@ -362,11 +362,11 @@ def _json_or_raw(value: Any) -> Any:
 def _same_tool_call(outer: SpanView, inner: SpanView) -> bool:
     """Equal names, or equal call ids. Differing ids prove nothing: each layer stamps its own (an MCP
     server never sees the model's call id and records the JSON-RPC request id instead)."""
-    name = attr_str(outer.attrs, sc.TOOL_NAME)
-    if name is not None and name == attr_str(inner.attrs, sc.TOOL_NAME):
+    name = attr_str(outer.attrs, sc.GEN_AI_TOOL_NAME)
+    if name is not None and name == attr_str(inner.attrs, sc.GEN_AI_TOOL_NAME):
         return True
-    outer_id = attr_str(outer.attrs, sc.TOOL_CALL_ID)
-    return outer_id is not None and outer_id == attr_str(inner.attrs, sc.TOOL_CALL_ID)
+    outer_id = attr_str(outer.attrs, sc.GEN_AI_TOOL_CALL_ID)
+    return outer_id is not None and outer_id == attr_str(inner.attrs, sc.GEN_AI_TOOL_CALL_ID)
 
 
 def _tool_chains(analysis: TraceAnalysis, ordered: list[str]) -> list[list[str]]:
@@ -401,10 +401,12 @@ def _tool_calls_from_spans(analysis: TraceAnalysis, chains: list[list[str]], war
     for chain in chains:
         views = [analysis.info[s].view for s in chain]
         span = views[0].span
-        name = _first(views, lambda v: attr_str(v.attrs, sc.TOOL_NAME))
+        name = _first(views, lambda v: attr_str(v.attrs, sc.GEN_AI_TOOL_NAME))
         if not name:
             tokens = span.name.split()
-            name = tokens[1] if len(tokens) >= 2 and tokens[0] == sc.OP_EXECUTE_TOOL else span.name
+            name = (
+                tokens[1] if len(tokens) >= 2 and tokens[0] == sc.GenAiOperationNameValues.EXECUTE_TOOL else span.name
+            )
             warnings.append(
                 Gap(
                     code=GAP_TOOL_NAME_MISSING,
@@ -420,11 +422,11 @@ def _tool_calls_from_spans(analysis: TraceAnalysis, chains: list[list[str]], war
                 inner_refs=[v.span.ref for v in views[1:]],
                 agent_name=analysis.info[chain[0]].agent_name,
                 name=name,
-                call_id=_first(views, lambda v: attr_str(v.attrs, sc.TOOL_CALL_ID)),
-                arguments=_json_or_raw(_present(views, sc.TOOL_CALL_ARGUMENTS)),
-                result=_json_or_raw(_present(views, sc.TOOL_CALL_RESULT)),
+                call_id=_first(views, lambda v: attr_str(v.attrs, sc.GEN_AI_TOOL_CALL_ID)),
+                arguments=_json_or_raw(_present(views, sc.GEN_AI_TOOL_CALL_ARGUMENTS)),
+                result=_json_or_raw(_present(views, sc.GEN_AI_TOOL_CALL_RESULT)),
                 is_error=is_error,
-                error_type=error_type or (sc.ERROR_TYPE_OTHER if is_error else None),
+                error_type=error_type or (sc.ErrorTypeValues.OTHER if is_error else None),
                 start_ns=span.start_time_unix_nano,
                 end_ns=span.end_time_unix_nano,
             )
@@ -555,25 +557,25 @@ def _fill_from_parts(span_tools: list[ToolCall], calls: list[LlmCall], warnings:
 
 def _external_evaluations(view: SpanView, logs: Iterable[LogRecord]) -> list[ExternalEvaluation]:
     found: list[tuple[Any, str | None]] = [
-        (e.attributes, None) for e in view.span.events if e.name == sc.EVENT_EVALUATION_RESULT
+        (e.attributes, None) for e in view.span.events if e.name == sc.GEN_AI_EVALUATION_RESULT_EVENT
     ]
     found += [
         (r.attributes, attr_str(r.resource.attributes, sc.SERVICE_NAME))
         for r in logs
-        if r.event_name == sc.EVENT_EVALUATION_RESULT
+        if r.event_name == sc.GEN_AI_EVALUATION_RESULT_EVENT
     ]
     out = []
     for attrs, service in found:
-        name = attr_str(attrs, sc.EVALUATION_NAME)
+        name = attr_str(attrs, sc.GEN_AI_EVALUATION_NAME)
         if not name:
             continue
         out.append(
             ExternalEvaluation(
                 ref=view.span.ref,
                 name=name,
-                score_value=attr_float(attrs, sc.EVALUATION_SCORE_VALUE),
-                score_label=attr_str(attrs, sc.EVALUATION_SCORE_LABEL),
-                explanation=attr_str(attrs, sc.EVALUATION_EXPLANATION),
+                score_value=attr_float(attrs, sc.GEN_AI_EVALUATION_SCORE_VALUE),
+                score_label=attr_str(attrs, sc.GEN_AI_EVALUATION_SCORE_LABEL),
+                explanation=attr_str(attrs, sc.GEN_AI_EVALUATION_EXPLANATION),
                 source_service=service,
             )
         )
@@ -598,7 +600,7 @@ def _turn(analysis: TraceAnalysis, anchor: str) -> Turn:
     else:
         tools = _tool_calls_from_parts(calls, warnings)
 
-    anchor_input = anchor_view.messages(sc.INPUT_MESSAGES)
+    anchor_input = anchor_view.messages(sc.GEN_AI_INPUT_MESSAGES)
     if anchor_input:
         user_input = user_turn_messages(anchor_input) or anchor_input
     else:
@@ -607,7 +609,7 @@ def _turn(analysis: TraceAnalysis, anchor: str) -> Turn:
 
     own = [c for c in calls if not c.delegated] or calls
     speaking = [c for c in own if has_text(c.output_messages)]
-    anchor_output = anchor_view.messages(sc.OUTPUT_MESSAGES)
+    anchor_output = anchor_view.messages(sc.GEN_AI_OUTPUT_MESSAGES)
     final_call = max(speaking, key=lambda c: (c.end_ns, c.start_ns)) if speaking else None
     if anchor_output:
         final_output: list[Message] = anchor_output
@@ -625,7 +627,7 @@ def _turn(analysis: TraceAnalysis, anchor: str) -> Turn:
 
     agents: set[str] = set()
     for m in ordered:
-        name = attr_str(info[m].view.attrs, sc.AGENT_NAME) if info[m].kind in AGENTIC else None
+        name = attr_str(info[m].view.attrs, sc.GEN_AI_AGENT_NAME) if info[m].kind in AGENTIC else None
         if name:
             agents.add(name)
     agents.update(c.agent_name for c in calls if c.agent_name)
@@ -635,14 +637,14 @@ def _turn(analysis: TraceAnalysis, anchor: str) -> Turn:
     anchor_status = _status(anchor_span)
     error_type = attr_str(anchor_view.attrs, sc.ERROR_TYPE)
     if anchor_status == "error" and not error_type:
-        error_type = sc.ERROR_TYPE_OTHER
+        error_type = sc.ErrorTypeValues.OTHER
 
     conversation_id = None
     framework_ids: dict[str, str] = {}
     external: list[ExternalEvaluation] = []
     for m in ordered:
         view = info[m].view
-        conversation_id = conversation_id or attr_str(view.attrs, sc.CONVERSATION_ID)
+        conversation_id = conversation_id or attr_str(view.attrs, sc.GEN_AI_CONVERSATION_ID)
         for k, v in view.framework_ids.items():
             framework_ids.setdefault(k, v)
         external.extend(_external_evaluations(view, trace.logs_of(m)))
@@ -657,8 +659,8 @@ def _turn(analysis: TraceAnalysis, anchor: str) -> Turn:
     return Turn(
         ref=anchor_span.ref,
         anchor_kind=info[anchor].kind if info[anchor].kind in AGENTIC else "root",
-        label=attr_str(anchor_view.attrs, sc.WORKFLOW_NAME) or attr_str(anchor_view.attrs, sc.AGENT_NAME),
-        agent_name=attr_str(anchor_view.attrs, sc.AGENT_NAME)
+        label=attr_str(anchor_view.attrs, sc.LEGACY_WORKFLOW_NAME) or attr_str(anchor_view.attrs, sc.GEN_AI_AGENT_NAME),
+        agent_name=attr_str(anchor_view.attrs, sc.GEN_AI_AGENT_NAME)
         or next((c.agent_name for c in calls if c.agent_name), None),
         agents=sorted(agents),
         user_input=user_input,
@@ -721,7 +723,7 @@ def _maybe_continues(previous: Turn, turn: Turn) -> bool:
 
 def resume_links(view: SpanView) -> list[SpanRef]:
     """The spans an agent span may resume: its links, when it records no input of its own."""
-    if classify(view) != AGENT or view.messages(sc.INPUT_MESSAGES):
+    if classify(view) != AGENT or view.messages(sc.GEN_AI_INPUT_MESSAGES):
         return []
     return [SpanRef(link.trace_id, link.span_id) for link in view.span.links]
 
@@ -729,12 +731,12 @@ def resume_links(view: SpanView) -> list[SpanRef]:
 def resumes(view: SpanView, origin: SpanView) -> bool:
     """Whether ``view``, linked to ``origin``, continues the turn ``origin`` started. Both must name
     the same agent: a link between unnamed agent spans establishes no identity."""
-    name = attr_str(view.attrs, sc.AGENT_NAME)
+    name = attr_str(view.attrs, sc.GEN_AI_AGENT_NAME)
     return (
         bool(name)
         and classify(origin) == AGENT
         and origin.span.start_time_unix_nano < view.span.start_time_unix_nano
-        and attr_str(origin.attrs, sc.AGENT_NAME) == name
+        and attr_str(origin.attrs, sc.GEN_AI_AGENT_NAME) == name
     )
 
 

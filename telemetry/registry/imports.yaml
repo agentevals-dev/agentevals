@@ -1,0 +1,18 @@
+file_format: definition/2
+# Upstream signals agentevals reads from evaluated agents, and the evaluation
+# event it emits. The constants in src/agentevals/genai/_semconv.py are
+# generated from them.
+imports:
+  spans:
+    - gen_ai.client.inference
+    - gen_ai.client.invoke_agent
+    - gen_ai.invoke_agent.internal
+    - gen_ai.execute_tool
+  events:
+    - gen_ai.client.inference.operation.details
+    - gen_ai.evaluation.result
+    - gen_ai.client.operation.exception
+    - gen_ai.client.inference.exception
+    - gen_ai.client.invoke_agent.exception
+    - gen_ai.invoke_agent.exception
+    - gen_ai.execute_tool.exception

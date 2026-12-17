@@ -19,10 +19,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._semconv import AGENTEVALS_EVAL_CASE_ID
 from .messages import text_of
 from .model import Conversation, Turn
 
-EVAL_CASE_ID = "agentevals.eval.case.id"
+EVAL_CASE_ID = AGENTEVALS_EVAL_CASE_ID
 
 _WS = re.compile(r"\s+")
 
