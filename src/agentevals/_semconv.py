@@ -254,15 +254,9 @@ GEN_AI_CLIENT_INFERENCE_EXCEPTION_EVENT: Final = "gen_ai.client.inference.except
 
 GEN_AI_CLIENT_INFERENCE_OPERATION_DETAILS_EVENT: Final = "gen_ai.client.inference.operation.details"
 
-GEN_AI_CLIENT_INVOKE_AGENT_EXCEPTION_EVENT: Final = "gen_ai.client.invoke_agent.exception"
-
 GEN_AI_CLIENT_OPERATION_EXCEPTION_EVENT: Final = "gen_ai.client.operation.exception"
 
 GEN_AI_EVALUATION_RESULT_EVENT: Final = "gen_ai.evaluation.result"
-
-GEN_AI_EXECUTE_TOOL_EXCEPTION_EVENT: Final = "gen_ai.execute_tool.exception"
-
-GEN_AI_INVOKE_AGENT_EXCEPTION_EVENT: Final = "gen_ai.invoke_agent.exception"
 
 
 class AgentevalsEvaluatorTypeValues(StrEnum):

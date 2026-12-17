@@ -16,9 +16,7 @@ from ..otel.model import SPAN_KIND_SERVER, LogRecord, Span
 from .extract import IGNORED, NON_GENAI, classify
 from .grouping import KeyKind, identity_key
 from .overlay import overlay
-from .semconv import GEN_AI_EVALUATION_RESULT_EVENT
-
-SERVICE_INSTANCE_ID = "service.instance.id"
+from .semconv import GEN_AI_EVALUATION_RESULT_EVENT, SERVICE_INSTANCE_ID
 
 
 class GenAIRoutingPolicy:

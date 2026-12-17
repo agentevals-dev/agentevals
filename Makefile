@@ -143,7 +143,7 @@ helm-publish: helm-package
 
 # Telemetry registry. Weaver runs at the version in telemetry/versions.env and fetches the pinned
 # upstream semantic conventions, so these targets need Docker (or that exact weaver) and network.
-TELEMETRY_GENERATED := src/agentevals/genai/_semconv.py
+TELEMETRY_GENERATED := src/agentevals/_semconv.py
 
 .PHONY: telemetry-generate
 telemetry-generate:

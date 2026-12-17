@@ -17,7 +17,7 @@ import os
 import uuid
 from typing import Any
 
-from .genai._semconv import SERVICE_INSTANCE_ID, SERVICE_NAME, SERVICE_VERSION
+from ._semconv import SERVICE_INSTANCE_ID, SERVICE_NAME, SERVICE_VERSION
 
 logger = logging.getLogger(__name__)
 

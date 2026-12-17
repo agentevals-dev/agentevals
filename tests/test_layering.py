@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "agentevals"
-ALLOWED = {"otel": {"otel"}, "genai": {"otel", "genai"}}
+ALLOWED = {"otel": {"otel", "_semconv"}, "genai": {"_semconv", "otel", "genai"}}
 
 
 def _imported_packages(path: Path, package: str) -> set[str]:
@@ -35,3 +35,7 @@ def test_package_imports_only_lower_layers(package):
         if (imported := _imported_packages(path, package)) - ALLOWED[package]
     }
     assert offenders == {}
+
+
+def test_generated_constants_import_nothing_from_agentevals():
+    assert _imported_packages(PACKAGE / "_semconv.py", "agentevals") == set()

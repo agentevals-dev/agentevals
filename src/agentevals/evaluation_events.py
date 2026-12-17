@@ -36,7 +36,7 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from .genai._semconv import (
+from ._semconv import (
     AGENTEVALS_EVAL_CASE_ID,
     AGENTEVALS_EVAL_RUN_ID,
     AGENTEVALS_EVAL_SET_ID,

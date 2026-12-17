@@ -7,14 +7,14 @@ on:
     branches: [main]
     paths:
       - "telemetry/**"
-      - "src/agentevals/genai/_semconv.py"
+      - "src/agentevals/_semconv.py"
       - "Makefile"
       - ".github/workflows/telemetry.yml"
   push:
     branches: [main]
     paths:
       - "telemetry/**"
-      - "src/agentevals/genai/_semconv.py"
+      - "src/agentevals/_semconv.py"
 
 permissions:
   contents: read

@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-SESSION_NAME = "agentevals.session_name"
-SESSION_RUN_ID = "agentevals.session.run_id"
-EVAL_SET_ID = "agentevals.eval.set.id"
-METADATA_PREFIX = "agentevals.metadata."
+from .._semconv import AGENTEVALS_EVAL_SET_ID, AGENTEVALS_METADATA, AGENTEVALS_SESSION_NAME, AGENTEVALS_SESSION_RUN_ID
+
+SESSION_NAME = AGENTEVALS_SESSION_NAME
+SESSION_RUN_ID = AGENTEVALS_SESSION_RUN_ID
+EVAL_SET_ID = AGENTEVALS_EVAL_SET_ID
+METADATA_PREFIX = AGENTEVALS_METADATA + "."
 
 # Instrumentation scope of the evaluation result records agentevals emits.
 EMITTER_SCOPE = "agentevals"

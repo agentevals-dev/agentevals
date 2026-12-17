@@ -15,9 +15,10 @@ entity_refinements:
     ref: service.instance
     brief: One agentevals process.
     note: >
-      agentevals drops received telemetry that carries its own
-      `service.instance.id`, so its results never feed back into the
-      conversations it evaluates.
+      agentevals ignores evaluation results it emitted itself, matched by its
+      instrumentation scope or this `service.instance.id`, so its results never
+      feed back into the conversations it evaluates. Other telemetry with this
+      `service.instance.id` is kept.
     stability: development
 
 attribute_groups:

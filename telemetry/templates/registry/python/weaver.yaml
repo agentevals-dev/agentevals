@@ -4,7 +4,7 @@ templates:
     application_mode: single
     filter: >
       def pascal: [splits("[._]")] | map((.[0:1] | ascii_upcase) + .[1:]) | join("");
-      def text: (. // "") | gsub("\\s+"; " ") | sub(" $"; "") | gsub("\\\\"; "\\\\");
+      def text: (. // "") | gsub("\\s+"; " ") | sub(" $"; "") | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"");
       def const: gsub("[.-]"; "_") | ascii_upcase;
       ((.registry.events + .refinements.events) | map(.name)) as $events
       | ([.registry.attributes[]]

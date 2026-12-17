@@ -1,6 +1,6 @@
 """GenAI semantic convention keys, plus the reading rules no convention states.
 
-Keys, values and event names come from ``_semconv.py``, which Weaver generates from
+Keys, values and event names come from ``agentevals._semconv``, which Weaver generates from
 ``telemetry/registry`` (``make telemetry-generate``). The registry pins the upstream conventions
 and lists the signals agentevals reads, so a key that upstream renames or removes disappears here
 on the next pin bump. Every GenAI key is at stability *development*. Classification never relies
@@ -9,13 +9,10 @@ on ``schema_url`` because producers stamp unrelated versions.
 
 from __future__ import annotations
 
-from ._semconv import *  # noqa: F403
-from ._semconv import (
+from .._semconv import *  # noqa: F403
+from .._semconv import (
     GEN_AI_CLIENT_INFERENCE_EXCEPTION_EVENT,
-    GEN_AI_CLIENT_INVOKE_AGENT_EXCEPTION_EVENT,
     GEN_AI_CLIENT_OPERATION_EXCEPTION_EVENT,
-    GEN_AI_EXECUTE_TOOL_EXCEPTION_EVENT,
-    GEN_AI_INVOKE_AGENT_EXCEPTION_EVENT,
     GEN_AI_PROVIDER_NAME,
     GEN_AI_RESPONSE_FINISH_REASONS,
     GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS,
@@ -36,9 +33,6 @@ EXCEPTION_EVENTS = frozenset(
     {
         GEN_AI_CLIENT_OPERATION_EXCEPTION_EVENT,
         GEN_AI_CLIENT_INFERENCE_EXCEPTION_EVENT,
-        GEN_AI_CLIENT_INVOKE_AGENT_EXCEPTION_EVENT,
-        GEN_AI_INVOKE_AGENT_EXCEPTION_EVENT,
-        GEN_AI_EXECUTE_TOOL_EXCEPTION_EVENT,
     }
 )
 

@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._semconv import AGENTEVALS_EVAL_CASE_ID
+from .._semconv import AGENTEVALS_EVAL_CASE_ID
 from .messages import text_of
 from .model import Conversation, Turn
 
