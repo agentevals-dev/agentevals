@@ -2,19 +2,23 @@ file_format: definition/2
 entity_refinements:
   - id: agentevals.service
     ref: service
-    brief: The agentevals process that emits evaluation results.
+    brief: The agentevals service that emits evaluation results.
     note: >
       `service.name` is `agentevals` unless `OTEL_SERVICE_NAME` or
-      `OTEL_RESOURCE_ATTRIBUTES` sets it. agentevals drops the telemetry it
-      receives with its own `service.instance.id`, so its results never feed
-      back into the conversations it evaluates. It reads `service.name` from the resource of a
-      received evaluation result to name the evaluator that produced it.
+      `OTEL_RESOURCE_ATTRIBUTES` sets it.
     stability: development
     description:
       - ref: service.version
         requirement_level: required
-      - ref: service.instance.id
-        requirement_level: required
+
+  - id: agentevals.service.instance
+    ref: service.instance
+    brief: One agentevals process.
+    note: >
+      agentevals drops received telemetry that carries its own
+      `service.instance.id`, so its results never feed back into the
+      conversations it evaluates.
+    stability: development
 
 attribute_groups:
   - id: agentevals.ingest

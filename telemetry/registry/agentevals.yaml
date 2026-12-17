@@ -52,5 +52,7 @@ attributes:
   - key: agentevals.metadata
     brief: Free form metadata shown with the evaluated conversation, one attribute per key.
     stability: development
-    type: template[string]
+    note: >
+      A value is a string, boolean, number, or an array of one of them.
+    type: template[any]
     examples: ['agentevals.metadata.branch=main']

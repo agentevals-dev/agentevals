@@ -37,7 +37,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .genai._semconv import (
+    AGENTEVALS_EVAL_CASE_ID,
     AGENTEVALS_EVAL_RUN_ID,
+    AGENTEVALS_EVAL_SET_ID,
     AGENTEVALS_EVALUATOR_TYPE,
     ERROR_TYPE,
     GEN_AI_AGENT_NAME,
@@ -52,8 +54,7 @@ from .genai._semconv import (
     AgentevalsEvaluatorTypeValues,
     ErrorTypeValues,
 )
-from .genai.matching import EVAL_CASE_ID
-from .otel.identity import EMITTER_SCOPE, EVAL_SET_ID
+from .otel.identity import EMITTER_SCOPE
 from .otel.model import Span, attr_str
 from .telemetry import PROCESS_INSTANCE_ID, build_resource, otlp_protocol
 from .telemetry import env_flag as _env_flag
@@ -225,8 +226,8 @@ class EvaluationEmitter:
         common: dict[str, Any] = {}
         for key, value in (
             (AGENTEVALS_EVAL_RUN_ID, run_id),
-            (EVAL_CASE_ID, eval_case_id),
-            (EVAL_SET_ID, eval_set_id),
+            (AGENTEVALS_EVAL_CASE_ID, eval_case_id),
+            (AGENTEVALS_EVAL_SET_ID, eval_set_id),
         ):
             if value:
                 common[key] = value

@@ -232,6 +232,12 @@ SERVER_PORT: Final = "server.port"
 SERVICE_CRITICALITY: Final = "service.criticality"
 """The operational criticality of the service."""
 
+SERVICE_INSTANCE_COST_CENTER_ID: Final = "service.instance.cost_center.id"
+"""Identifier of the cost center associated with the service instance."""
+
+SERVICE_INSTANCE_COST_CENTER_NAME: Final = "service.instance.cost_center.name"
+"""Name of the cost center associated with the service instance."""
+
 SERVICE_INSTANCE_ID: Final = "service.instance.id"
 """The string ID of the service instance."""
 
