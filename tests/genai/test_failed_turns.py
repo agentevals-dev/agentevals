@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from opentelemetry.proto.trace.v1 import trace_pb2
 
 from agentevals.api.views import turn_view
@@ -44,7 +45,7 @@ def test_agent_span_with_error_status_and_no_work_is_a_failed_turn():
 
 def test_error_status_without_error_type_gets_the_fallback_type():
     [turn] = extract_conversation(_traces(_failed_agent())).turns
-    assert (turn.status, turn.error_type) == ("error", sc.ERROR_TYPE_OTHER)
+    assert (turn.status, turn.error_type) == ("error", sc.ErrorTypeValues.OTHER)
 
 
 def test_error_type_alone_marks_the_anchor_as_failed():
@@ -63,6 +64,25 @@ def test_empty_agent_span_without_an_error_is_still_not_a_turn():
 def test_failed_agent_with_a_model_call_keeps_the_call():
     [turn] = extract_conversation(_traces(_failed_agent(error_type="runtime_error"), chat(parent="a1"))).turns
     assert turn.status == "error" and len(turn.llm_calls) == 1
+
+
+def _model_call(events: list[str]):
+    data = chat(parent="a1")
+    data["events"] = [{"name": name, "timeUnixNano": "1500"} for name in events]
+    [turn] = extract_conversation(_traces(agent(), data)).turns
+    [call] = turn.llm_calls
+    return call
+
+
+@pytest.mark.parametrize("event", ["gen_ai.client.operation.exception", "gen_ai.client.inference.exception"])
+def test_exception_event_marks_a_model_call_with_unset_status_as_failed(event):
+    call = _model_call([event])
+    assert (call.status, call.error_type) == ("error", sc.ErrorTypeValues.OTHER)
+
+
+def test_model_call_without_an_exception_event_keeps_unset_status():
+    call = _model_call(["gen_ai.client.inference.operation.details"])
+    assert (call.status, call.error_type) == ("unset", None)
 
 
 def test_turn_view_reports_status_and_content_capture():

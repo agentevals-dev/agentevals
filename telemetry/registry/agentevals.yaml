@@ -1,0 +1,58 @@
+file_format: definition/2
+attributes:
+  - key: agentevals.session_name
+    brief: Names the conversation agentevals evaluates; traces with the same name are evaluated together.
+    note: >
+      A name that arrives again after its conversation finished starts a new one
+      with a numeric suffix, such as `checkout-2`. It is not `session.id`.
+    stability: development
+    type: string
+    examples: ['checkout-smoke']
+
+  - key: agentevals.session.run_id
+    brief: Separates runs that reuse one `agentevals.session_name`.
+    stability: development
+    type: string
+    examples: ['0f8e1c2a9b7d4e6f']
+
+  - key: agentevals.eval.set.id
+    brief: The evaluation set, the reference set of expected conversations a result is produced against.
+    stability: development
+    type: string
+    examples: ['support-golden']
+
+  - key: agentevals.eval.case.id
+    brief: The expected conversation in the evaluation set that a conversation is compared with.
+    note: >
+      When it is absent, the case is selected by the first user message.
+    stability: development
+    type: string
+    examples: ['refund-request']
+
+  - key: agentevals.eval.run.id
+    brief: The evaluation run that produced a result.
+    stability: development
+    type: string
+    examples: ['run-20261217-01']
+
+  - key: agentevals.evaluator.type
+    brief: The mechanism that determines the result of a built in evaluator.
+    stability: development
+    type:
+      members:
+        - id: llm_judge
+          value: llm_judge
+          brief: A language model grades the output.
+          stability: development
+        - id: deterministic
+          value: deterministic
+          brief: The score is computed from the trace without a model.
+          stability: development
+
+  - key: agentevals.metadata
+    brief: Free form metadata shown with the evaluated conversation, one attribute per key.
+    stability: development
+    note: >
+      A value is a string, boolean, number, or an array of one of them.
+    type: template[any]
+    examples: ['agentevals.metadata.branch=main']

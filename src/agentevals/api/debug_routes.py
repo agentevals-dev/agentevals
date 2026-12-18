@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from agentevals import __version__
 
+from .._semconv import SERVICE_NAME
 from ..otel.decode import decode_bare_spans_json, decode_json_document
 from ..otel.identity import coerce_key
 from ..otel.model import EMPTY_SCOPE, LogRecord, Resource, Scope, Span
@@ -179,7 +180,7 @@ def _legacy_session(spans: Any, logs: Any, metadata: Mapping[str, Any]) -> tuple
     ``otel.scope.*`` attributes, ``service.name`` in the session metadata, and internal log
     dicts that carry only their span id."""
     service_name = metadata.get("service.name")
-    resource = Resource(attributes={"service.name": service_name} if isinstance(service_name, str) else {})
+    resource = Resource(attributes={SERVICE_NAME: service_name} if isinstance(service_name, str) else {})
     decoded = decode_bare_spans_json(spans if isinstance(spans, list) else [], strict=False)
     scopes: dict[tuple[str, str | None], Scope] = {}
     out_spans = []

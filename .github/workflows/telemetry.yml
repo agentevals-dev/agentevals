@@ -1,0 +1,32 @@
+name: Telemetry registry
+
+# Checks the telemetry registry with Weaver and its policy, and that the generated
+# constants match it. Weaver fetches the upstream conventions the registry pins.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "telemetry/**"
+      - "src/agentevals/_semconv.py"
+      - "Makefile"
+      - ".github/workflows/telemetry.yml"
+  push:
+    branches: [main]
+    paths:
+      - "telemetry/**"
+      - "src/agentevals/_semconv.py"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the registry and the generated constants
+        run: make telemetry-check

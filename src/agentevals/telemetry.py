@@ -17,6 +17,8 @@ import os
 import uuid
 from typing import Any
 
+from ._semconv import SERVICE_INSTANCE_ID, SERVICE_NAME, SERVICE_VERSION
+
 logger = logging.getLogger(__name__)
 
 API_TRACES_ENV = "AGENTEVALS_API_TRACES"
@@ -57,9 +59,9 @@ def build_resource() -> Any:
 
     ours = Resource.create(
         {
-            "service.name": os.environ.get("OTEL_SERVICE_NAME") or "agentevals",
-            "service.version": package_version(),
-            "service.instance.id": PROCESS_INSTANCE_ID,
+            SERVICE_NAME: os.environ.get("OTEL_SERVICE_NAME") or "agentevals",
+            SERVICE_VERSION: package_version(),
+            SERVICE_INSTANCE_ID: PROCESS_INSTANCE_ID,
         }
     )
     return ours.merge(OTELResourceDetector().detect())

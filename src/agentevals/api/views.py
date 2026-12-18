@@ -23,6 +23,7 @@ from google.protobuf import json_format, struct_pb2
 from opentelemetry.proto.resource.v1 import resource_pb2
 from opentelemetry.proto.trace.v1 import trace_pb2
 
+from .._semconv import GEN_AI_AGENT_NAME, GEN_AI_AGENT_VERSION, SERVICE_NAME, SERVICE_VERSION
 from ..genai.messages import text_of
 from ..genai.model import Conversation, ExternalEvaluation, Gap, LlmCall, ToolCall, Turn, Usage
 from ..otel.encode import attributes_to_json
@@ -42,11 +43,6 @@ _GENERATED_ID = re.compile(
 
 GAP_TRUNCATED = "truncated"
 GAP_NO_TURNS = "no_turns"
-
-AGENT_NAME = "gen_ai.agent.name"
-AGENT_VERSION = "gen_ai.agent.version"
-SERVICE_NAME = "service.name"
-SERVICE_VERSION = "service.version"
 
 _STATUS = {
     "unset": trace_pb2.Status.STATUS_CODE_UNSET,
@@ -136,11 +132,11 @@ def _summary(
     summary = views_pb2.SessionSummary(
         id=facts.session_id,
         short_id=_short_id(facts.session_id),
-        agent=_str(resource_attrs.get(AGENT_NAME))
+        agent=_str(resource_attrs.get(GEN_AI_AGENT_NAME))
         or next((t.agent_name for t in source if t.agent_name), None)
         or _str(resource_attrs.get(SERVICE_NAME)),
-        agent_version=_str(resource_attrs.get(AGENT_VERSION))
-        or (attr_str(anchor.attributes, AGENT_VERSION) if anchor is not None else None)
+        agent_version=_str(resource_attrs.get(GEN_AI_AGENT_VERSION))
+        or (attr_str(anchor.attributes, GEN_AI_AGENT_VERSION) if anchor is not None else None)
         or _str(resource_attrs.get(SERVICE_VERSION)),
         state=views_pb2.SESSION_STATE_COMPLETE if facts.is_complete else views_pb2.SESSION_STATE_LIVE,
         content_capture=_content_capture(source),

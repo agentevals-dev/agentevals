@@ -1,0 +1,14 @@
+file_format: definition_manifest/2.0
+name: agentevals
+description: The telemetry agentevals emits, and the GenAI conventions it reads.
+# An identifier for this registry version. Nothing is published there.
+schema_url: https://aevals.ai/schemas/telemetry/0.1.0
+stability: development
+# Only upstream releases, so a registry that depends on this one and on other
+# producers resolves one copy of each convention. semantic-conventions is the
+# version semantic-conventions-genai depends on: bump them together.
+dependencies:
+  - schema_url: https://opentelemetry.io/schemas/1.45.0
+    registry_path: https://github.com/open-telemetry/semantic-conventions.git@v1.45.0[model]
+  - schema_url: https://opentelemetry.io/schemas/semconv-genai-dev/0.1.0-dev
+    registry_path: https://github.com/open-telemetry/semantic-conventions-genai.git@v0.1.0[model]

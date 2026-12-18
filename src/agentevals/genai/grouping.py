@@ -22,7 +22,7 @@ from ..otel.identity import SESSION_NAME, coerce_key
 from ..otel.model import Span, SpanRef, Trace
 from .extract import resume_links, resumes
 from .overlay import SpanView, overlay
-from .semconv import CONVERSATION_ID, SESSION_ID
+from .semconv import GEN_AI_CONVERSATION_ID, SESSION_ID
 
 KeyKind = Literal["name", "conversation", "session_id", "trace"]
 
@@ -42,7 +42,7 @@ def identity_key(items: Iterable[tuple[Mapping[str, Any], Mapping[str, Any]]]) -
     name = _first(resources, SESSION_NAME)
     if name:
         return "name", name
-    for key, kind in ((CONVERSATION_ID, "conversation"), (SESSION_ID, "session_id")):
+    for key, kind in ((GEN_AI_CONVERSATION_ID, "conversation"), (SESSION_ID, "session_id")):
         value = _first((a for a, _ in items), key) or _first(resources, key)
         if value:
             return kind, value

@@ -35,12 +35,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from .._semconv import SERVICE_INSTANCE_ID
 from .identity import EVAL_SET_ID, METADATA_PREFIX, SESSION_RUN_ID, coerce_key
 from .model import LogRecord, Span
 
 SessionKey = tuple[str, str]
-
-SERVICE_INSTANCE_ID = "service.instance.id"
 
 
 class RoutingPolicy(Protocol):

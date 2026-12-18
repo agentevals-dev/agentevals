@@ -147,7 +147,7 @@ def extract_trace_metadata(traces: Sequence[Trace], conversation: Conversation) 
     spans = _span_index(traces)
     anchor = spans.get((first.ref.trace_id, first.ref.span_id))
     metadata["agent_name"] = first.agent_name
-    metadata["agent_id"] = attr_str(anchor.attributes, sc.AGENT_ID) if anchor else None
+    metadata["agent_id"] = attr_str(anchor.attributes, sc.GEN_AI_AGENT_ID) if anchor else None
     metadata["start_time"] = first.start_ns // 1000
     call = first.llm_calls[0] if first.llm_calls else None
     if call is not None:

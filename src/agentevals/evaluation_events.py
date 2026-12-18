@@ -36,8 +36,25 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from .genai.matching import EVAL_CASE_ID
-from .otel.identity import EMITTER_SCOPE, EVAL_SET_ID
+from ._semconv import (
+    AGENTEVALS_EVAL_CASE_ID,
+    AGENTEVALS_EVAL_RUN_ID,
+    AGENTEVALS_EVAL_SET_ID,
+    AGENTEVALS_EVALUATOR_TYPE,
+    ERROR_TYPE,
+    GEN_AI_AGENT_NAME,
+    GEN_AI_CONVERSATION_ID,
+    GEN_AI_EVALUATION_EXPLANATION,
+    GEN_AI_EVALUATION_NAME,
+    GEN_AI_EVALUATION_RESULT_EVENT,
+    GEN_AI_EVALUATION_SCORE_LABEL,
+    GEN_AI_EVALUATION_SCORE_VALUE,
+    GEN_AI_RESPONSE_ID,
+    SERVICE_INSTANCE_ID,
+    AgentevalsEvaluatorTypeValues,
+    ErrorTypeValues,
+)
+from .otel.identity import EMITTER_SCOPE
 from .otel.model import Span, attr_str
 from .telemetry import PROCESS_INSTANCE_ID, build_resource, otlp_protocol
 from .telemetry import env_flag as _env_flag
@@ -51,7 +68,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-EVENT_NAME = "gen_ai.evaluation.result"
+EVENT_NAME = GEN_AI_EVALUATION_RESULT_EVENT
 SCOPE_NAME = EMITTER_SCOPE
 ENABLE_ENV = "AGENTEVALS_EVALUATION_EVENTS"
 EXPLANATION_ENV = "AGENTEVALS_EVALUATION_EVENTS_EXPLANATION"
@@ -89,7 +106,7 @@ def enabled() -> bool:
 
 def instance_id() -> str:
     """The ``service.instance.id`` this process emits with (used by the live feedback guard)."""
-    value = build_resource().attributes.get("service.instance.id")
+    value = build_resource().attributes.get(SERVICE_INSTANCE_ID)
     return str(value) if value else PROCESS_INSTANCE_ID
 
 
@@ -106,7 +123,9 @@ def _evaluator_type(evaluator: EvaluatorDef | None) -> str | None:
         return None
     from .builtin_metrics import METRICS_NEEDING_GCP, METRICS_NEEDING_LLM
 
-    return "llm_judge" if evaluator.name in METRICS_NEEDING_LLM | METRICS_NEEDING_GCP else "deterministic"
+    if evaluator.name in METRICS_NEEDING_LLM | METRICS_NEEDING_GCP:
+        return AgentevalsEvaluatorTypeValues.LLM_JUDGE
+    return AgentevalsEvaluatorTypeValues.DETERMINISTIC
 
 
 def _explanation(metric: MetricResult) -> str | None:
@@ -206,9 +225,9 @@ class EvaluationEmitter:
         by_name = {e.name: e for e in evaluators}
         common: dict[str, Any] = {}
         for key, value in (
-            ("agentevals.eval.run.id", run_id),
-            (EVAL_CASE_ID, eval_case_id),
-            (EVAL_SET_ID, eval_set_id),
+            (AGENTEVALS_EVAL_RUN_ID, run_id),
+            (AGENTEVALS_EVAL_CASE_ID, eval_case_id),
+            (AGENTEVALS_EVAL_SET_ID, eval_set_id),
         ):
             if value:
                 common[key] = value
@@ -217,10 +236,10 @@ class EvaluationEmitter:
         for metric in metrics:
             if metric.metric_name not in by_name:
                 continue
-            base = {"gen_ai.evaluation.name": metric.metric_name, **common}
+            base = {GEN_AI_EVALUATION_NAME: metric.metric_name, **common}
             evaluator_type = _evaluator_type(by_name.get(metric.metric_name))
             if evaluator_type:
-                base["agentevals.evaluator.type"] = evaluator_type
+                base[AGENTEVALS_EVALUATOR_TYPE] = evaluator_type
             explanation = _explanation(metric) if self.explanation else None
 
             per_turn = metric.per_invocation_scores
@@ -239,23 +258,23 @@ class EvaluationEmitter:
                 span = spans.get(ref)
                 attrs = dict(base)
                 if metric.error:
-                    attrs["error.type"] = metric.error_type or "_OTHER"
+                    attrs[ERROR_TYPE] = metric.error_type or ErrorTypeValues.OTHER
                 else:
                     if score is not None:
-                        attrs["gen_ai.evaluation.score.value"] = float(score)
+                        attrs[GEN_AI_EVALUATION_SCORE_VALUE] = float(score)
                     label = LABEL_NOT_EVALUATED if score is None else _LABELS.get(status or "")
                     if label:
-                        attrs["gen_ai.evaluation.score.label"] = label
+                        attrs[GEN_AI_EVALUATION_SCORE_LABEL] = label
                 if explanation:
-                    attrs["gen_ai.evaluation.explanation"] = explanation
+                    attrs[GEN_AI_EVALUATION_EXPLANATION] = explanation
                 if span is not None:
-                    for key in ("gen_ai.agent.name", "gen_ai.conversation.id"):
+                    for key in (GEN_AI_AGENT_NAME, GEN_AI_CONVERSATION_ID):
                         value = attr_str(span.attributes, key)
                         if value:
                             attrs[key] = value
                 response_id = next((c.response_id for c in reversed(turn.llm_calls) if c.response_id), None)
                 if response_id:
-                    attrs["gen_ai.response.id"] = response_id
+                    attrs[GEN_AI_RESPONSE_ID] = response_id
                 self._record(ref, attrs)
                 emitted += 1
         return emitted

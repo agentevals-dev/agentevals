@@ -15,6 +15,7 @@ import logging
 from types import MappingProxyType
 from typing import Any
 
+from .._semconv import SERVICE_NAME
 from ..otel.decode import SPAN_ID_BYTES, TRACE_ID_BYTES, DecodeResult, normalize_id
 from ..otel.model import (
     EMPTY_ATTRS,
@@ -83,7 +84,7 @@ def decode_jaeger_document(data: Any) -> DecodeResult:
                 continue
             attrs = _tags(proc.get("tags"))
             if isinstance(proc.get("serviceName"), str):
-                attrs = {"service.name": proc["serviceName"], **attrs}
+                attrs = {SERVICE_NAME: proc["serviceName"], **attrs}
             resources[pid] = Resource(attributes=MappingProxyType(attrs) if attrs else EMPTY_ATTRS)
         scopes: dict[tuple[str, str | None], Scope] = {}
         for raw in trace_data.get("spans") or []:

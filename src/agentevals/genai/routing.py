@@ -16,9 +16,7 @@ from ..otel.model import SPAN_KIND_SERVER, LogRecord, Span
 from .extract import IGNORED, NON_GENAI, classify
 from .grouping import KeyKind, identity_key
 from .overlay import overlay
-from .semconv import EVENT_EVALUATION_RESULT
-
-SERVICE_INSTANCE_ID = "service.instance.id"
+from .semconv import GEN_AI_EVALUATION_RESULT_EVENT, SERVICE_INSTANCE_ID
 
 
 class GenAIRoutingPolicy:
@@ -54,7 +52,7 @@ class GenAIRoutingPolicy:
         """An evaluation result agentevals emitted. Only evaluation results qualify: a producer may
         share this process's ``service.instance.id`` (one ``OTEL_RESOURCE_ATTRIBUTES`` for both),
         and its own telemetry must still be kept."""
-        if log.event_name != EVENT_EVALUATION_RESULT:
+        if log.event_name != GEN_AI_EVALUATION_RESULT_EVENT:
             return False
         if log.scope.name == EMITTER_SCOPE:
             return True

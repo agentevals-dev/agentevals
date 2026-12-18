@@ -1,0 +1,107 @@
+file_format: definition/2
+entity_refinements:
+  - id: agentevals.service
+    ref: service
+    brief: The agentevals service that emits evaluation results.
+    note: >
+      `service.name` is `agentevals` unless `OTEL_SERVICE_NAME` or
+      `OTEL_RESOURCE_ATTRIBUTES` sets it.
+    stability: development
+    description:
+      - ref: service.version
+        requirement_level: required
+
+  - id: agentevals.service.instance
+    ref: service.instance
+    brief: One agentevals process.
+    note: >
+      agentevals ignores evaluation results it emitted itself, matched by its
+      instrumentation scope or this `service.instance.id`, so its results never
+      feed back into the conversations it evaluates. Other telemetry with this
+      `service.instance.id` is kept.
+    stability: development
+
+attribute_groups:
+  - id: agentevals.ingest
+    visibility: public
+    brief: Attributes agentevals reads to form the conversation it evaluates and to match it with an expected one.
+    note: >
+      Each trace takes the first key present: `agentevals.session_name` on the
+      resource, then `gen_ai.conversation.id`, then `session.id`, each on a span
+      and then on the resource, then the trace id. Traces with the same key are
+      evaluated as one conversation.
+    stability: development
+    attributes:
+      - ref: gen_ai.conversation.id
+        requirement_level: recommended
+        note: >
+          The key producers should set. agentevals also accepts it on the
+          resource, for producers that put it there.
+      - ref: session.id
+        requirement_level: opt_in
+        note: >
+          A fallback for producers that identify the conversation only with a
+          client session. It is weaker than `gen_ai.conversation.id`: the
+          conversation moves once a conversation id arrives. A client session
+          can hold several conversations, which are then evaluated as one.
+      - ref: agentevals.session_name
+        requirement_level: opt_in
+        note: >
+          On the resource. The agentevals SDK sets it, with the attributes below,
+          on a copy of each span it exports, never on the application's own
+          resource.
+      - ref: agentevals.session.run_id
+        requirement_level: opt_in
+        note: On the resource.
+      - ref: agentevals.eval.set.id
+        requirement_level: opt_in
+        note: On the resource.
+      - ref: agentevals.eval.case.id
+        requirement_level: opt_in
+        note: On the resource or on the span that starts the turn.
+      - ref: agentevals.metadata
+        requirement_level: opt_in
+        note: On the resource.
+
+event_refinements:
+  - id: agentevals.evaluation.result
+    ref: gen_ai.evaluation.result
+    brief: The result of one evaluator for one evaluated GenAI operation.
+    note: >
+      Parented to the evaluated span. It carries no user input, model output or
+      tool arguments. A per turn metric gives one event per turn; a conversation
+      level metric gives one event on the last turn. Severity is INFO.
+    stability: development
+    attributes:
+      - ref: gen_ai.evaluation.score.label
+        requirement_level:
+          conditionally_required: The evaluator did not fail.
+        note: >
+          One of `pass`, `fail`, `not_evaluated` (the evaluator gave no score) or
+          `informational` (a value to track that never passes or fails).
+      - ref: gen_ai.evaluation.explanation
+        requirement_level: opt_in
+        note: >
+          Off unless `AGENTEVALS_EVALUATION_EVENTS_EXPLANATION` is true. At most
+          2048 characters.
+      - ref: error.type
+        requirement_level:
+          conditionally_required: The evaluator failed.
+      - ref: gen_ai.agent.name
+        requirement_level:
+          recommended: The evaluated span has it.
+      - ref: gen_ai.conversation.id
+        requirement_level:
+          recommended: The evaluated span has it.
+      - ref: agentevals.eval.run.id
+        requirement_level:
+          recommended: When available.
+      - ref: agentevals.eval.set.id
+        requirement_level:
+          recommended: When available.
+      - ref: agentevals.eval.case.id
+        requirement_level:
+          conditionally_required: A case was matched.
+      - ref: agentevals.evaluator.type
+        requirement_level:
+          conditionally_required: The evaluator is built in.
