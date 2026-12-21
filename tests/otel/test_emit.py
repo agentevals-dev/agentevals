@@ -156,6 +156,33 @@ class TestRecords:
         assert "gen_ai.evaluation.explanation" not in quiet
         assert loud["gen_ai.evaluation.explanation"] == "no eval set provided"
 
+    def test_each_turn_explains_with_its_own_rubric_rationales(self):
+        conversation, index = _two_turns()
+        judge = BuiltinMetricDef(name="rubric_based_final_response_quality_v1")
+        metric = MetricResult(
+            metric_name=judge.name,
+            score=0.5,
+            eval_status="FAILED",
+            per_invocation_scores=[None, 0.5],
+            per_invocation_statuses=["NOT_EVALUATED", "FAILED"],
+            details={
+                "per_invocation": [
+                    {"rubric_scores": [{"rubric_id": "concise", "rationale": None}]},
+                    {
+                        "rubric_scores": [
+                            {"rubric_id": "concise", "rationale": "Too long."},
+                            {"rubric_id": "polite", "rationale": "Greets the user."},
+                        ]
+                    },
+                ]
+            },
+        )
+        attrs = [dict(r.attributes) for r in _emit(conversation, index, [metric], [judge], explanation=True)]
+        assert [a.get("gen_ai.evaluation.explanation") for a in attrs] == [
+            None,
+            "concise: Too long.\npolite: Greets the user.",
+        ]
+
     def test_informational_values_are_labelled_informational(self):
         conversation, index = _two_turns()
         evaluator = BuiltinMetricDef(name="token_usage_v1")

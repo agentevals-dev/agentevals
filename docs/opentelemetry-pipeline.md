@@ -166,7 +166,7 @@ Each result is a `gen_ai.evaluation.result` log event attached to the span it sc
 | `gen_ai.evaluation.score.value` | Score, when there is one |
 | `gen_ai.evaluation.score.label` | `pass`, `fail`, `not_evaluated` or `informational`, see below |
 | `error.type` | Exception class when the evaluator failed (no score or label then) |
-| `gen_ai.evaluation.explanation` | Only with `AGENTEVALS_EVALUATION_EVENTS_EXPLANATION=true` |
+| `gen_ai.evaluation.explanation` | Only with `AGENTEVALS_EVALUATION_EVENTS_EXPLANATION=true`: the judge's rubric rationales for that turn, or the evaluator's explanation |
 | `gen_ai.agent.name`, `gen_ai.conversation.id`, `gen_ai.response.id` | Copied from the evaluated span when present |
 | `agentevals.evaluator.type` | `llm_judge` or `deterministic` for built in metrics |
 | `agentevals.eval.run.id` | The run: a queued run, an evaluation recorded in run storage, or the `run_id` of an `EvaluateTraces` call |

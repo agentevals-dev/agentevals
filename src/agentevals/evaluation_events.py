@@ -128,8 +128,19 @@ def _evaluator_type(evaluator: EvaluatorDef | None) -> str | None:
     return AgentevalsEvaluatorTypeValues.DETERMINISTIC
 
 
-def _explanation(metric: MetricResult) -> str | None:
+def _explanation(metric: MetricResult, index: int | None = None) -> str | None:
+    """The judge's rubric rationales for the turn at ``index``, else the metric's own explanation."""
     details = metric.details or {}
+    per_invocation = details.get("per_invocation")
+    if index is not None and isinstance(per_invocation, list) and index < len(per_invocation):
+        scores = per_invocation[index].get("rubric_scores") if isinstance(per_invocation[index], Mapping) else None
+        lines = [
+            f"{s.get('rubric_id')}: {s['rationale']}"
+            for s in scores or ()
+            if isinstance(s, Mapping) and isinstance(s.get("rationale"), str) and s["rationale"]
+        ]
+        if lines:
+            return "\n".join(lines)[:MAX_EXPLANATION_CHARS]
     for key in ("explanation", "rationale", "reason"):
         value = details.get(key)
         if isinstance(value, str) and value:
@@ -240,20 +251,19 @@ class EvaluationEmitter:
             evaluator_type = _evaluator_type(by_name.get(metric.metric_name))
             if evaluator_type:
                 base[AGENTEVALS_EVALUATOR_TYPE] = evaluator_type
-            explanation = _explanation(metric) if self.explanation else None
-
             per_turn = metric.per_invocation_scores
             if metric.error:
-                items = [(turns[-1], None, None)]
+                items = [(turns[-1], None, None, None)]
             elif per_turn and len(per_turn) <= len(turns):
                 statuses = metric.per_invocation_statuses
                 items = [
-                    (turns[i], score, statuses[i] if i < len(statuses) else None) for i, score in enumerate(per_turn)
+                    (turns[i], score, statuses[i] if i < len(statuses) else None, i) for i, score in enumerate(per_turn)
                 ]
             else:
-                items = [(turns[-1], metric.score, metric.eval_status)]
+                items = [(turns[-1], metric.score, metric.eval_status, None)]
 
-            for turn, score, status in items:
+            for turn, score, status, index in items:
+                explanation = _explanation(metric, index) if self.explanation else None
                 ref = evaluated_span(turn)
                 span = spans.get(ref)
                 attrs = dict(base)
