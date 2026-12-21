@@ -29,7 +29,7 @@ from agentevals._protocol import (
     ToolResponseData,
 )
 from agentevals.genai.matching import ExpectedConversation, ExpectedTurn, align
-from agentevals.genai.messages import text_of
+from agentevals.genai.messages import has_content, text_of
 from agentevals.genai.model import Conversation, Turn
 
 logger = logging.getLogger(__name__)
@@ -317,6 +317,16 @@ def expected_turn_to_data(turn: ExpectedTurn) -> InvocationData:
     )
 
 
+def _messages_captured(conversation: Conversation) -> bool:
+    """Whether any turn carries message text. Tool arguments do not count: text metrics need messages."""
+    return any(
+        has_content(turn.user_input)
+        or has_content(turn.final_output)
+        or any(has_content(c.input_messages) or has_content(c.output_messages) for c in turn.llm_calls)
+        for turn in conversation.turns
+    )
+
+
 def _status_of(result: EvalResult, threshold: float) -> str:
     if result.status is not None:
         return result.status.value
@@ -351,7 +361,14 @@ async def evaluate_custom_evaluator(
             model_call_events,
             to_adk_invocations,
         )
-        from .builtin_metrics import evaluate_builtin_metric
+        from .builtin_metrics import METRICS_NEEDING_CONTENT, NO_CONTENT_REASON, evaluate_builtin_metric
+
+        if evaluator_def.name in METRICS_NEEDING_CONTENT and not _messages_captured(actual):
+            return MetricResult(
+                metric_name=evaluator_def.name,
+                eval_status="NOT_EVALUATED",
+                details={"reason": NO_CONTENT_REASON},
+            )
 
         actual_invocations = to_adk_invocations(actual.turns)
         model_calls = [model_call_events(t) for t in actual.turns]

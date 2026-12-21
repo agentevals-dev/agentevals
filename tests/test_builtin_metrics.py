@@ -29,10 +29,20 @@ from google.genai import types as genai_types
 
 from agentevals import builtin_metrics
 from agentevals.adk_bridge import to_adk_invocations
-from agentevals.builtin_metrics import _to_invocation_events, evaluate_builtin_metric
-from agentevals.config import RUBRIC_METRIC_TYPES
+from agentevals.builtin_metrics import (
+    METRICS_NEEDING_CONTENT,
+    NO_CONTENT_REASON,
+    _to_invocation_events,
+    evaluate_builtin_metric,
+)
+from agentevals.config import RUBRIC_METRIC_TYPES, UNSUPPORTED_BUILTIN_METRICS, BuiltinMetricDef
+from agentevals.custom_evaluators import evaluate_custom_evaluator
 from agentevals.genai.extract import extract_conversation
 from agentevals.loader import load_traces
+from agentevals.otel.decode import decode_json_document
+from agentevals.otel.model import build_traces
+from agentevals.runner import MetricResult
+from otel.builders import agent, chat, request, span
 
 
 def _invocation(
@@ -349,3 +359,59 @@ async def test_replayed_judge_sees_all_available_tools(monkeypatch, builtin, met
         declaration = declarations[definition["name"]]
         assert declaration["description"] == definition["description"]
         assert declaration["parameters_json_schema"] == definition["parameters"]
+
+
+def _conversation(*spans: dict):
+    decoded = decode_json_document(request(list(spans)), strict=True)
+    traces, _ = build_traces(decoded.spans, decoded.logs)
+    return extract_conversation(traces, "s")
+
+
+def _tool(name: str, **attrs) -> dict:
+    attrs = {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, **attrs}
+    return span(span_id=f"tool-{name}", parent="a1", name=f"execute_tool {name}", attrs=attrs, start=1_500, end=1_800)
+
+
+class TestContentlessTraces:
+    @pytest.fixture
+    def scored(self, monkeypatch):
+        called: list[str] = []
+
+        async def fake(metric_name, **_):
+            called.append(metric_name)
+            return MetricResult(metric_name=metric_name, score=1.0, eval_status="PASSED")
+
+        monkeypatch.setattr(builtin_metrics, "evaluate_builtin_metric", fake)
+        return called
+
+    @pytest.mark.parametrize("metric_name", sorted(METRICS_NEEDING_CONTENT - UNSUPPORTED_BUILTIN_METRICS.keys()))
+    async def test_text_metrics_are_not_evaluated_without_messages(self, scored, metric_name):
+        conversation = _conversation(agent(span_id="a1"), chat(parent="a1", content=False))
+        result = await evaluate_custom_evaluator(BuiltinMetricDef(name=metric_name), conversation, None)
+        assert (result.eval_status, result.score, result.details) == (
+            "NOT_EVALUATED",
+            None,
+            {"reason": NO_CONTENT_REASON},
+        )
+        assert scored == []
+
+    async def test_tool_arguments_alone_are_not_message_content(self, scored):
+        conversation = _conversation(
+            agent(span_id="a1"),
+            chat(parent="a1", content=False),
+            _tool("search", **{"gen_ai.tool.call.arguments": json.dumps({"q": "otel"})}),
+        )
+        assert conversation.turns[0].content_captured
+        result = await evaluate_custom_evaluator(BuiltinMetricDef(name="hallucinations_v1"), conversation, None)
+        assert result.details == {"reason": NO_CONTENT_REASON}
+        assert scored == []
+
+    async def test_trajectory_is_scored_without_messages(self, scored):
+        conversation = _conversation(agent(span_id="a1"), chat(parent="a1", content=False), _tool("search"))
+        await evaluate_custom_evaluator(BuiltinMetricDef(name="tool_trajectory_avg_score"), conversation, None)
+        assert scored == ["tool_trajectory_avg_score"]
+
+    async def test_text_metrics_are_scored_with_messages(self, scored):
+        conversation = _conversation(agent(span_id="a1"), chat(parent="a1"))
+        await evaluate_custom_evaluator(BuiltinMetricDef(name="hallucinations_v1"), conversation, None)
+        assert scored == ["hallucinations_v1"]

@@ -176,7 +176,7 @@ Each result is a `gen_ai.evaluation.result` log event attached to the span it sc
 |---|---|
 | `pass` | The score met the evaluator's threshold |
 | `fail` | The score missed the threshold |
-| `not_evaluated` | The evaluator gave no score, for example because the metric needs an eval set |
+| `not_evaluated` | The evaluator gave no score, for example because the metric needs an eval set, or message content the traces do not carry |
 | `informational` | A value to track that never passes or fails, such as `token_usage_v1` |
 
 The GenAI conventions give `pass` and `fail` as example labels and ask each implementation to document its own; `not_evaluated` and `informational` are agentevals values.
