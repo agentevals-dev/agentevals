@@ -88,6 +88,14 @@ event_refinements:
       - ref: error.type
         requirement_level:
           conditionally_required: The evaluator failed.
+      - ref: exception.message
+        requirement_level: opt_in
+        note: >
+          The evaluator's error. Off unless `AGENTEVALS_EVALUATION_EVENTS_EXPLANATION`
+          is true, since it can quote what was evaluated. At most 2048 characters.
+      - ref: agentevals.evaluation.score.threshold
+        requirement_level:
+          conditionally_required: The evaluator passes or fails results.
       - ref: gen_ai.agent.name
         requirement_level:
           recommended: The evaluated span has it.

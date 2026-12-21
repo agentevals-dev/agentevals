@@ -33,6 +33,7 @@ ALLOWED = {
     "gen_ai.conversation.id",
     "gen_ai.response.id",
     "agentevals.evaluator.type",
+    "agentevals.evaluation.score.threshold",
     "agentevals.eval.run.id",
     "agentevals.eval.case.id",
     "agentevals.eval.set.id",
@@ -146,6 +147,29 @@ class TestRecords:
         )
         assert attrs["error.type"] == "TimeoutError"
         assert "gen_ai.evaluation.score.value" not in attrs and "gen_ai.evaluation.score.label" not in attrs
+        assert "exception.message" not in attrs
+
+    def test_evaluator_error_message_only_with_the_flag(self):
+        conversation, index = _two_turns()
+        metric = MetricResult(metric_name="judge", error="boom", error_type="TimeoutError")
+        evaluators = [CodeEvaluatorDef(name="judge", path="judge.py")]
+        [record] = _emit(conversation, index, [metric], evaluators, explanation=True)
+        assert record.attributes["exception.message"] == "boom"
+
+    @pytest.mark.parametrize(
+        ("evaluator", "threshold"),
+        [
+            (BuiltinMetricDef(name="tool_trajectory_avg_score"), 0.5),
+            (BuiltinMetricDef(name="tool_trajectory_avg_score", threshold=0.8), 0.8),
+            (BuiltinMetricDef(name="token_usage_v1"), None),
+            (CodeEvaluatorDef(name="tool_trajectory_avg_score", path="j.py", threshold=0.7), 0.7),
+        ],
+    )
+    def test_threshold_in_effect_is_recorded(self, evaluator, threshold):
+        conversation, index = _two_turns()
+        metric = MetricResult(metric_name=evaluator.name, score=1.0, eval_status="PASSED")
+        [record] = _emit(conversation, index, [metric], [evaluator])
+        assert record.attributes.get("agentevals.evaluation.score.threshold") == threshold
 
     def test_not_evaluated_is_labelled_and_explained_only_with_the_flag(self):
         conversation, index = _two_turns()

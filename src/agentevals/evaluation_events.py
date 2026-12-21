@@ -40,8 +40,10 @@ from ._semconv import (
     AGENTEVALS_EVAL_CASE_ID,
     AGENTEVALS_EVAL_RUN_ID,
     AGENTEVALS_EVAL_SET_ID,
+    AGENTEVALS_EVALUATION_SCORE_THRESHOLD,
     AGENTEVALS_EVALUATOR_TYPE,
     ERROR_TYPE,
+    EXCEPTION_MESSAGE,
     GEN_AI_AGENT_NAME,
     GEN_AI_CONVERSATION_ID,
     GEN_AI_EVALUATION_EXPLANATION,
@@ -126,6 +128,19 @@ def _evaluator_type(evaluator: EvaluatorDef | None) -> str | None:
     if evaluator.name in METRICS_NEEDING_LLM | METRICS_NEEDING_GCP:
         return AgentevalsEvaluatorTypeValues.LLM_JUDGE
     return AgentevalsEvaluatorTypeValues.DETERMINISTIC
+
+
+def _threshold(evaluator: EvaluatorDef | None) -> float | None:
+    if evaluator is None:
+        return None
+    if evaluator.type != "builtin":
+        return evaluator.threshold
+    from .builtin_metrics import DEFAULT_THRESHOLD
+    from .config import INFORMATIONAL_METRICS
+
+    if evaluator.name in INFORMATIONAL_METRICS:
+        return None
+    return evaluator.threshold if evaluator.threshold is not None else DEFAULT_THRESHOLD
 
 
 def _explanation(metric: MetricResult, index: int | None = None) -> str | None:
@@ -251,6 +266,9 @@ class EvaluationEmitter:
             evaluator_type = _evaluator_type(by_name.get(metric.metric_name))
             if evaluator_type:
                 base[AGENTEVALS_EVALUATOR_TYPE] = evaluator_type
+            threshold = _threshold(by_name.get(metric.metric_name))
+            if threshold is not None:
+                base[AGENTEVALS_EVALUATION_SCORE_THRESHOLD] = float(threshold)
             per_turn = metric.per_invocation_scores
             if metric.error:
                 items = [(turns[-1], None, None, None)]
@@ -269,6 +287,8 @@ class EvaluationEmitter:
                 attrs = dict(base)
                 if metric.error:
                     attrs[ERROR_TYPE] = metric.error_type or ErrorTypeValues.OTHER
+                    if self.explanation:
+                        attrs[EXCEPTION_MESSAGE] = metric.error[:MAX_EXPLANATION_CHARS]
                 else:
                     if score is not None:
                         attrs[GEN_AI_EVALUATION_SCORE_VALUE] = float(score)
