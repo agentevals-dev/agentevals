@@ -11,6 +11,7 @@ from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 
 from agentevals import custom_evaluators
 from agentevals import evaluation_events as emit
+from agentevals.api.evaluation import Done, Evaluation, stream_evaluation
 from agentevals.api.rpc import convert
 from agentevals.config import BuiltinMetricDef, CodeEvaluatorDef, EvalParams
 from agentevals.genai.extract import extract_conversation
@@ -303,6 +304,28 @@ class TestTurnRefs:
         [record] = [r.log_record for r in exporter.get_finished_logs()]
         assert (ref.evaluated_trace_id, ref.evaluated_span_id) == _ref(record)
         assert (ref.span_id, ref.evaluated_span_id) == (sid(anchor), sid(evaluated))
+
+
+class TestStreamedEvaluation:
+    async def test_records_are_exported_before_done(self, monkeypatch):
+        exporter = InMemoryLogRecordExporter()
+        emitter = emit.EvaluationEmitter(exporter)
+        monkeypatch.setattr(emit, "_emitter", emitter)
+        monkeypatch.setattr(emit, "get_emitter", lambda: emitter)
+
+        async def judge(evaluator_def, **_):
+            return MetricResult(metric_name=evaluator_def.name, score=1.0, eval_status="PASSED")
+
+        monkeypatch.setattr(custom_evaluators, "evaluate_custom_evaluator", judge)
+        decoded = decode_json_document(request([agent(span_id="a1"), chat(parent="a1")]), strict=True)
+        traces, _ = build_traces(decoded.spans, decoded.logs)
+        params = EvalParams(evaluators=[CodeEvaluatorDef(name="judge", path="j.py")])
+
+        async for event in stream_evaluation(Evaluation(traces=traces, params=params)):
+            if isinstance(event, Done):
+                assert len(exporter.get_finished_logs()) == 1
+                return
+        pytest.fail("the stream ended without Done")
 
 
 class TestFailures:

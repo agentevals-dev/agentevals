@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 
 from google.adk.evaluation.eval_set import EvalSet
 
+from .. import evaluation_events as emit
 from ..config import EvalParams
 from ..genai.extract import extract_conversation
 from ..otel.model import Trace
@@ -98,6 +99,9 @@ async def stream_evaluation(
 ) -> AsyncIterator[EvaluationEvent]:
     """Performance per group, then progress and group results, then :class:`Done`.
 
+    The evaluation result records are flushed to the exporter before :class:`Done`, so a consumer
+    that reads them back after ``Done`` finds every one.
+
     Raises :class:`CredentialResolutionError` after the performance events when a credential
     reference cannot be resolved; nothing is evaluated then.
 
@@ -134,6 +138,7 @@ async def stream_evaluation(
                 result = RunResult(errors=["No traces loaded."])
             if evaluation.load_errors:
                 result.errors = evaluation.load_errors + result.errors
+            await asyncio.to_thread(emit.flush)
             await queue.put(Done(result))
         except Exception as exc:
             await queue.put(exc)
