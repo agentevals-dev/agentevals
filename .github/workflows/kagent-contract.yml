@@ -58,7 +58,7 @@ jobs:
             echo
             tests/contract/kagent/weaver.sh registry diff --v2 --diff-format markdown \
               -r "https://github.com/kagent-dev/kagent.git@main[telemetry/registry]" \
-              --baseline-registry /contract/registries/main-2cc3ffae
+              --baseline-registry /contract/registries/main-b43babf0
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the report
