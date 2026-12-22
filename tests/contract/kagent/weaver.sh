@@ -6,7 +6,7 @@
 
 set -o errexit -o nounset -o pipefail
 
-WEAVER_IMAGE="docker.io/otel/weaver:v0.27.0@sha256:3049b4079049d4abb1b5632f511ada2c33505a1c60f3f8535e93f87f0696f056"
+WEAVER_IMAGE="docker.io/otel/weaver:v0.28.0@sha256:5857bb81d8cc7ed608cdcae37c4b459eb020f21dd4acade35f7933cd6762fbcc"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 exec docker run --rm --read-only --tmpfs /tmp:rw,size=1g \

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Checks the agentevals contract policy: every registry under registries/
-# passes, and every testdata/<finding id>/ fails with that finding.
+# passes, and every testdata/<finding id>[.<case>]/ fails with that finding.
 
 set -o errexit -o nounset -o pipefail
 
@@ -22,16 +22,17 @@ for registry in registries/*/; do
   fi
 done
 for fixture in testdata/*/; do
-  id="$(basename "${fixture}")"
+  name="$(basename "${fixture}")"
+  id="${name%%.*}"
   if output="$(check "${fixture}")"; then
-    echo "FAIL: ${id}: the check passed"
+    echo "FAIL: ${name}: the check passed"
     failed=1
   elif ! grep -q "\"id\": \"${id}\"" <<<"${output}"; then
-    echo "FAIL: ${id}: the check failed without that finding"
+    echo "FAIL: ${name}: the check failed without that finding"
     echo "${output}" | tail -n 40
     failed=1
   else
-    echo "ok: ${id}"
+    echo "ok: ${name}"
   fi
 done
 exit "${failed}"

@@ -39,7 +39,7 @@ contract := {
 		"floors": {},
 	},
 	# gen_ai.tool.call.arguments and .result are opt in upstream, so they are not required.
-	"gen_ai.execute_tool.internal": {
+	"gen_ai.execute_tool": {
 		"required": {
 			"gen_ai.operation.name",
 			"gen_ai.tool.name",
@@ -49,6 +49,10 @@ contract := {
 		"floors": {},
 	},
 }
+
+# Types that upstream renamed, by their current name. Registries that pin older
+# GenAI conventions, such as kagent v1.1.0, have the former name.
+former_types := {"gen_ai.execute_tool": "gen_ai.execute_tool.internal"}
 
 # Registries from before kagent imported upstream GenAI groups (v1.0.0-alpha9)
 # define only invoke_agent. Any later registry must keep all three.
@@ -63,9 +67,11 @@ level_name(level) := name if {
 	some name, _ in level
 }
 
-groups_of(type) := [g | some g in input.refinements.spans; g.type == type]
+names_of(type) := {type, object.get(former_types, type, type)}
 
-kagent_groups(type) := [g | some g in groups_of(type); g.id != type]
+groups_of(type) := [g | some g in input.refinements.spans; g.type in names_of(type)]
+
+kagent_groups(type) := [g | some g in groups_of(type); g.id != g.type]
 
 # A kagent refinement describes what kagent emits more precisely than the
 # upstream group it refines, so it is checked instead when present.
@@ -117,7 +123,7 @@ deny contains finding if {
 	finding := {
 		"id": "agentevals_contract_gone",
 		"context": {"type": type},
-		"message": sprintf("No span group of type %s is left, so agentevals cannot rely on it.", [type]),
+		"message": sprintf("No span group of type %s is left, so agentevals cannot rely on it.", [concat(" or ", names_of(type))]),
 		"level": "violation",
 	}
 }

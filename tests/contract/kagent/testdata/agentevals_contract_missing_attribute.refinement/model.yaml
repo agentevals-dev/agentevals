@@ -1,0 +1,52 @@
+file_format: definition/2
+# Two refinements of the tool span. The second lacks gen_ai.tool.call.id, and its
+# id is the former name of the type it refines.
+attributes:
+  - key: gen_ai.operation.name
+    brief: The operation.
+    stability: development
+    type: string
+    examples: ["execute_tool"]
+  - key: gen_ai.tool.name
+    brief: The tool.
+    stability: development
+    type: string
+    examples: ["search"]
+  - key: gen_ai.tool.call.id
+    brief: The tool call.
+    stability: development
+    type: string
+    examples: ["call_1"]
+  - key: error.type
+    brief: The error.
+    stability: development
+    type: string
+    examples: ["timeout"]
+spans:
+  - type: gen_ai.execute_tool
+    requirement_level: recommended
+    kind: internal
+    name:
+      note: execute_tool {gen_ai.tool.name}
+    brief: An execute_tool span with everything agentevals reads.
+    stability: development
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.tool.name
+        requirement_level: required
+      - ref: gen_ai.tool.call.id
+        requirement_level: recommended
+      - ref: error.type
+        requirement_level: recommended
+span_refinements:
+  - id: fixture.execute_tool
+    ref: gen_ai.execute_tool
+    brief: A complete refinement.
+    stability: development
+  - id: gen_ai.execute_tool.internal
+    ref: gen_ai.execute_tool
+    brief: A refinement without gen_ai.tool.call.id.
+    stability: development
+    attributes:
+      - unref: gen_ai.tool.call.id
