@@ -31,6 +31,7 @@ dependencies = [
     "authlib>=1.7.2",
     "idna>=3.18",
     "litellm>=1.85.7",
+    "multidict>=6.9.1",
     "nltk>=3.10.2",
     "pyasn1>=0.6.4",
     "pygments>=2.20.0",
