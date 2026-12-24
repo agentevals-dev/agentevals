@@ -70,6 +70,14 @@ METRICS_NEEDING_GCP = {
     "multi_turn_tool_use_quality_v1",
 }
 
+# Scored on the conversation's text: on traces captured without message content they would grade
+# an empty answer and fail.
+METRICS_NEEDING_CONTENT = frozenset({*METRICS_NEEDING_LLM, *METRICS_NEEDING_GCP, "response_match_score"})
+
+NO_CONTENT_REASON = "the traces carry no message content; capture message content to score this metric"
+
+DEFAULT_THRESHOLD = 0.5
+
 
 _METRIC_CATEGORIES = {
     "tool_trajectory_avg_score": "trajectory",
@@ -424,7 +432,7 @@ def build_eval_metric(
     if metric_name in INFORMATIONAL_METRICS:
         return EvalMetric(metric_name=metric_name, threshold=threshold)
 
-    effective_threshold = threshold if threshold is not None else 0.5
+    effective_threshold = threshold if threshold is not None else DEFAULT_THRESHOLD
 
     criterion: BaseCriterion | None = None
 
