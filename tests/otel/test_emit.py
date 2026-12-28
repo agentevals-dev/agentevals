@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -377,6 +379,37 @@ class TestStreamedEvaluation:
                 assert len(exporter.get_finished_logs()) == 1
                 return
         pytest.fail("the stream ended without Done")
+
+    async def test_an_unreachable_collector_delays_done_only_briefly(self, monkeypatch):
+        release = threading.Event()
+
+        class Stuck(InMemoryLogRecordExporter):
+            def export(self, batch):
+                release.wait(10)
+                return super().export(batch)
+
+        exporter = Stuck()
+        emitter = emit.EvaluationEmitter(exporter)
+        monkeypatch.setattr(emit, "_emitter", emitter)
+        monkeypatch.setattr(emit, "get_emitter", lambda: emitter)
+        monkeypatch.setattr(emit, "FLUSH_TIMEOUT_SECONDS", 0.2)
+
+        async def judge(evaluator_def, **_):
+            return MetricResult(metric_name=evaluator_def.name, score=1.0, eval_status="PASSED")
+
+        monkeypatch.setattr(custom_evaluators, "evaluate_custom_evaluator", judge)
+        decoded = decode_json_document(request([agent(span_id="a1"), chat(parent="a1")]), strict=True)
+        traces, _ = build_traces(decoded.spans, decoded.logs)
+        params = EvalParams(evaluators=[CodeEvaluatorDef(name="judge", path="j.py")])
+        try:
+            started = time.monotonic()
+            events = [e async for e in stream_evaluation(Evaluation(traces=traces, params=params))]
+            assert isinstance(events[-1], Done)
+            assert time.monotonic() - started < 2
+            assert exporter.get_finished_logs() == ()
+        finally:
+            release.set()
+            emitter.shutdown()
 
 
 class TestFailures:

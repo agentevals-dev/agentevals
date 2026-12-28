@@ -100,7 +100,8 @@ async def stream_evaluation(
     """Performance per group, then progress and group results, then :class:`Done`.
 
     The evaluation result records are flushed to the exporter before :class:`Done`, so a consumer
-    that reads them back after ``Done`` finds every one.
+    that reads them back after ``Done`` finds every one. The wait is bounded, so an unreachable
+    collector delays ``Done`` by at most :data:`~agentevals.evaluation_events.FLUSH_TIMEOUT_SECONDS`.
 
     Raises :class:`CredentialResolutionError` after the performance events when a credential
     reference cannot be resolved; nothing is evaluated then.
@@ -138,7 +139,7 @@ async def stream_evaluation(
                 result = RunResult(errors=["No traces loaded."])
             if evaluation.load_errors:
                 result.errors = evaluation.load_errors + result.errors
-            await asyncio.to_thread(emit.flush)
+            await emit.flush_bounded()
             await queue.put(Done(result))
         except Exception as exc:
             await queue.put(exc)

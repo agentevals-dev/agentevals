@@ -29,11 +29,13 @@ touches ``opentelemetry._logs`` for emitting.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from ._semconv import (
@@ -76,6 +78,7 @@ ENABLE_ENV = "AGENTEVALS_EVALUATION_EVENTS"
 EXPLANATION_ENV = "AGENTEVALS_EVALUATION_EVENTS_EXPLANATION"
 MAX_EXPLANATION_CHARS = 2048
 FAILURE_LOG_INTERVAL_SECONDS = 60.0
+FLUSH_TIMEOUT_SECONDS = 5.0
 
 LABEL_PASS = "pass"
 LABEL_FAIL = "fail"
@@ -309,13 +312,13 @@ class EvaluationEmitter:
                 emitted += 1
         return emitted
 
-    def _log_failure(self, message: str) -> None:
+    def _log_failure(self, message: str, *, exc_info: bool = True) -> None:
         with self._lock:
             now = time.monotonic()
             if self._last_failure_log is not None and now - self._last_failure_log < FAILURE_LOG_INTERVAL_SECONDS:
                 return
             self._last_failure_log = now
-        logger.warning(message, exc_info=True)
+        logger.warning(message, exc_info=exc_info)
 
     def flush(self, timeout_millis: int = 10_000) -> None:
         try:
@@ -355,6 +358,28 @@ def get_emitter() -> EvaluationEmitter | None:
 def flush() -> None:
     if _emitter is not None:
         _emitter.flush()
+
+
+# One thread for flushes: the SDK's force_flush ignores its timeout and blocks while the exporter
+# retries an unreachable collector, and a stuck flush must not hold a thread of the default pool.
+_flush_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agentevals-flush")
+
+
+async def flush_bounded(timeout: float | None = None) -> bool:
+    """Flush, waiting at most ``timeout`` seconds (:data:`FLUSH_TIMEOUT_SECONDS` by default).
+
+    Returns whether the flush finished in time. One that did not keeps running in the background.
+    """
+    emitter = _emitter
+    if emitter is None:
+        return True
+    pending = asyncio.wrap_future(_flush_executor.submit(emitter.flush))
+    try:
+        await asyncio.wait_for(asyncio.shield(pending), FLUSH_TIMEOUT_SECONDS if timeout is None else timeout)
+        return True
+    except TimeoutError:
+        emitter._log_failure("Evaluation result events are still being exported; not waiting for them", exc_info=False)
+        return False
 
 
 def shutdown() -> None:
