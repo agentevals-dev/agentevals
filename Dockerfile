@@ -49,6 +49,43 @@ RUN UV_PYTHON_PREFERENCE=only-system \
     && adduser -u 1000 -G app -h /app -D -H app \
     && chown -R app:app /app
 
+# The chart mounts the root filesystem read-only, so bytecode not written here is recompiled on
+# every pod start. Importing writes it for what the server loads and nothing else: compiling the
+# whole venv costs about 370 MB, mostly for modules that are never imported. Evaluators outside
+# DIRECT_EVALUATORS (Vertex AI and ROUGE backed) are left out on purpose and compile on first use.
+RUN /app/.venv/bin/python - <<'EOF'
+import importlib
+import pkgutil
+import sys
+
+import agentevals
+from agentevals.builtin_metrics import DIRECT_EVALUATORS, metric_catalog
+
+for module in pkgutil.walk_packages(agentevals.__path__, "agentevals."):
+    importlib.import_module(module.name)
+metric_catalog()
+for name in (
+    *(module for module, _ in DIRECT_EVALUATORS.values()),
+    "google.adk.models.anthropic_llm",
+    "google.adk.models.google_llm",
+    "google.adk.models.lite_llm",
+    "google.adk.integrations.openai",
+    "litellm",
+    "anyio._backends._asyncio",
+    "uvicorn.lifespan.on",
+    "uvicorn.loops.uvloop",
+    "uvicorn.protocols.http.auto",
+    "uvicorn.protocols.http.httptools_impl",
+    "uvicorn.protocols.websockets.auto",
+    "uvicorn.protocols.websockets.websockets_impl",
+):
+    importlib.import_module(name)
+
+heavy = [m for m in ("google.adk.evaluation.metric_evaluator_registry", "vertexai", "sklearn") if m in sys.modules]
+if heavy:
+    sys.exit(f"bytecode step imported {heavy}; keep them out of the server's import path")
+EOF
+
 USER app
 ENV PATH="/app/.venv/bin:$PATH"
 ENV AGENTEVALS_SERVER_URL=http://127.0.0.1:8001
