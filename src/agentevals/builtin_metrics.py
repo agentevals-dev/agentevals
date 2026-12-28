@@ -120,8 +120,19 @@ def registered_metric_infos() -> list[MetricInfo]:
 
     Read from the info providers, not from ``DEFAULT_METRIC_EVALUATOR_REGISTRY``: importing the
     registry imports every evaluator, the Vertex AI and ROUGE ones included, which takes seconds
-    and several hundred MiB on a process that only needs names and descriptions.
+    and several hundred MiB on a process that only needs names and descriptions. An ADK release
+    that moved or renamed a provider is read from the registry instead.
     """
+    try:
+        return _metric_infos_from_providers()
+    except (ImportError, AttributeError) as exc:
+        _warn_registry_fallback("the metric catalog", exc)
+        from google.adk.evaluation.metric_evaluator_registry import DEFAULT_METRIC_EVALUATOR_REGISTRY
+
+        return DEFAULT_METRIC_EVALUATOR_REGISTRY.get_registered_metrics()
+
+
+def _metric_infos_from_providers() -> list[MetricInfo]:
     from google.adk.evaluation import metric_info_providers as providers
     from google.adk.evaluation.eval_metrics import PrebuiltMetrics
 
@@ -148,6 +159,22 @@ def registered_metric_infos() -> list[MetricInfo]:
             providers.InvocationDurationV1MetricInfoProvider(),
         )
     ]
+
+
+_registry_fallbacks_warned: set[str] = set()
+
+
+def _warn_registry_fallback(what: str, reason: object) -> None:
+    """Warn once per subject: the fallback works, but its first use costs seconds."""
+    if what in _registry_fallbacks_warned:
+        return
+    _registry_fallbacks_warned.add(what)
+    logger.warning(
+        "Loading ADK's full metric registry for %s (%s). This is slow on first use; "
+        "agentevals may need an update for this google-adk release.",
+        what,
+        reason,
+    )
 
 
 def metric_catalog() -> list[MetricDescription]:
@@ -577,14 +604,14 @@ def direct_evaluator_class(metric_name: str) -> type[Evaluator] | None:
     module_path, class_names = direct
     try:
         module = importlib.import_module(module_path)
-    except ImportError:
-        logger.debug("Evaluator module %s for '%s' is not importable; using ADK's registry", module_path, metric_name)
+    except ImportError as exc:
+        _warn_registry_fallback(f"metric '{metric_name}'", exc)
         return None
     for class_name in class_names:
         evaluator_cls = getattr(module, class_name, None)
         if evaluator_cls is not None:
             return evaluator_cls
-    logger.debug("No evaluator class for '%s' in %s; using ADK's registry", metric_name, module_path)
+    _warn_registry_fallback(f"metric '{metric_name}'", f"no {' or '.join(class_names)} in {module_path}")
     return None
 
 
@@ -775,7 +802,11 @@ async def evaluate_builtin_metric(
 
     try:
         eval_metric = build_eval_metric(metric_name, judge_model, threshold, rubrics=rubrics, match_type=match_type)
-        evaluator: Evaluator = get_evaluator(eval_metric)
+        if direct_evaluator_class(metric_name) is not None:
+            evaluator: Evaluator = get_evaluator(eval_metric)
+        else:
+            # ADK's registry takes seconds to import the first time, so keep it off the event loop.
+            evaluator = await asyncio.to_thread(get_evaluator, eval_metric)
 
         if credential_ref:
             api_key = get_resolved_credential(credential_ref)

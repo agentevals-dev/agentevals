@@ -8,6 +8,7 @@ claims as unsupported (agentevals-dev/agentevals#230).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -468,6 +469,64 @@ class TestRegistryBypass:
         monkeypatch.setitem(builtin_metrics.DIRECT_EVALUATORS, "token_usage_v1", entry)
         evaluator = builtin_metrics.get_evaluator(builtin_metrics.build_eval_metric("token_usage_v1", None, None))
         assert type(evaluator) is registry._registry["token_usage_v1"][0]
+
+    def test_a_fallback_is_warned_about_once(self, registry, monkeypatch, caplog):
+        monkeypatch.setattr(builtin_metrics, "_registry_fallbacks_warned", set())
+        monkeypatch.setitem(
+            builtin_metrics.DIRECT_EVALUATORS, "token_usage_v1", ("google.adk.evaluation.moved", ("Any",))
+        )
+        with caplog.at_level("WARNING", logger=builtin_metrics.logger.name):
+            for _ in range(3):
+                builtin_metrics.get_evaluator(builtin_metrics.build_eval_metric("token_usage_v1", None, None))
+        assert len([r for r in caplog.records if "token_usage_v1" in r.getMessage()]) == 1
+
+    def test_a_provider_adk_renamed_or_moved_reads_the_catalog_from_the_registry(self, registry, monkeypatch):
+        from google.adk.evaluation import metric_info_providers
+
+        monkeypatch.setattr(builtin_metrics, "_registry_fallbacks_warned", set())
+        monkeypatch.delattr(metric_info_providers, "TokenUsageV1MetricInfoProvider")
+        assert builtin_metrics.registered_metric_infos() == registry.get_registered_metrics()
+        assert "token_usage_v1" in {m.name for m in builtin_metrics.metric_catalog()}
+
+    async def test_resolving_through_the_registry_does_not_block_the_event_loop(self, monkeypatch):
+        import threading
+        import time
+
+        loop_thread = threading.current_thread()
+        seen = []
+        monkeypatch.delitem(builtin_metrics.DIRECT_EVALUATORS, "token_usage_v1")
+
+        def slow(eval_metric):
+            seen.append(threading.current_thread())
+            time.sleep(0.2)
+            raise RuntimeError("stop here")
+
+        monkeypatch.setattr(builtin_metrics, "get_evaluator", slow)
+        ticks = 0
+
+        async def heartbeat():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.01)
+                ticks += 1
+
+        task = asyncio.create_task(heartbeat())
+        result = await evaluate_builtin_metric("token_usage_v1", [_invocation([], [])], None, None, None)
+        task.cancel()
+        assert result.error == "stop here"
+        assert seen and seen[0] is not loop_thread
+        assert ticks >= 5
+
+    async def test_a_direct_evaluator_is_resolved_without_a_thread_hop(self, monkeypatch):
+        import threading
+
+        seen = []
+        real = builtin_metrics.get_evaluator
+        monkeypatch.setattr(
+            builtin_metrics, "get_evaluator", lambda metric: seen.append(threading.current_thread()) or real(metric)
+        )
+        await evaluate_builtin_metric("token_usage_v1", [_invocation([], [])], None, None, None)
+        assert seen == [threading.current_thread()]
 
     def test_every_registered_metric_is_direct_or_known_to_need_the_registry(self, registry):
         assert set(registry._registry) == set(builtin_metrics.DIRECT_EVALUATORS) | self.REGISTRY_ONLY
