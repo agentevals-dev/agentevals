@@ -57,7 +57,7 @@ def build_classifier(provider: str, model: str, api_key: str | None = None, base
             from .builtin_metrics import _run_key_openai_client
 
             # Built here so a run key's client drops the server's own headers, organization and project.
-            client = _run_key_openai_client(AsyncOpenAI(api_key=api_key, base_url=base_url or None))
+            client = _run_key_openai_client(AsyncOpenAI, api_key=api_key, base_url=base_url or None)
             return OpenAIDecisionsClassifier(model=model, client=client)
         return OpenAIDecisionsClassifier(**kwargs)
     if provider == "typesafe":
