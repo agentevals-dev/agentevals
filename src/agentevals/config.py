@@ -56,7 +56,6 @@ RUN_KEY_LITELLM_PROVIDERS = frozenset(
         "anthropic",
         "bedrock",
         "cohere",
-        "databricks",
         "deepseek",
         "fireworks_ai",
         "groq",

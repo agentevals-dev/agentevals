@@ -118,7 +118,7 @@ With `credential_ref`, the judge calls the provider with the run's key, never a 
 | `claude-*` | `claude-haiku-4-5-20251001` | ADK's Anthropic model, on the Anthropic API |
 | `<provider>/<model>` | `openai/gpt-4o-mini`, `azure/my-deployment`, `anthropic/claude-haiku-4-5-20251001` | LiteLLM |
 
-The `<provider>` must be one of `openai`, `azure`, `azure_ai`, `ai21`, `anthropic`, `bedrock`, `cohere`, `databricks`, `deepseek`, `fireworks_ai`, `groq`, `mistral`, `ollama`, `ollama_chat` or `together_ai`. Other providers, such as `vertex_ai`, cannot take a run key, because they use the server's own credentials. Without `credential_ref`, ADK serves a bare `claude-*` id through Vertex AI. With it, the id must be an Anthropic API model name, not a Vertex one such as `claude-3-5-sonnet-v2@20241022`. A bare `o3` is not a known id. Use `openai/o3`. With `credential_ref`, the config is refused when ADK knows the `judge_model` and it cannot take a run key.
+The `<provider>` must be one of `openai`, `azure`, `azure_ai`, `ai21`, `anthropic`, `bedrock`, `cohere`, `deepseek`, `fireworks_ai`, `groq`, `mistral`, `ollama`, `ollama_chat` or `together_ai`. Other providers, such as `vertex_ai` and `databricks`, cannot take a run key, because they can use the server's own credentials. Without `credential_ref`, ADK serves a bare `claude-*` id through Vertex AI. With it, the id must be an Anthropic API model name, not a Vertex one such as `claude-3-5-sonnet-v2@20241022`. A bare `o3` is not a known id. Use `openai/o3`. With `credential_ref`, the config is refused when ADK knows the `judge_model` and it cannot take a run key.
 
 #### Judge endpoint
 

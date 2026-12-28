@@ -560,15 +560,20 @@ def _litellm_openai_client(model_id: str, api_key: str, base_url: str | None, ap
     LiteLLM sends to this client's base URL, so it takes the address LiteLLM would use.
     """
     import litellm
+    from litellm.litellm_core_utils.url_utils import ensure_api_route
+    from litellm.llms.azure.common_utils import BaseAzureLLM, select_azure_base_url_or_endpoint
     from openai import AsyncAzureOpenAI, AsyncOpenAI
 
     if model_id.split("/", 1)[0] == "azure":
-        return _run_key_openai_client(
-            AsyncAzureOpenAI,
-            api_key=api_key,
-            azure_endpoint=base_url or os.environ.get("AZURE_API_BASE"),
-            api_version=api_version or os.environ.get("AZURE_API_VERSION") or litellm.AZURE_DEFAULT_API_VERSION,
+        endpoint = base_url or os.environ.get("AZURE_API_BASE")
+        version = api_version or os.environ.get("AZURE_API_VERSION") or litellm.AZURE_DEFAULT_API_VERSION
+        if BaseAzureLLM.is_azure_v1_api_version(version):
+            v1_base_url = f"{ensure_api_route(endpoint or '', 'openai/v1')}/"
+            return _run_key_openai_client(AsyncOpenAI, api_key=api_key, base_url=v1_base_url)
+        params = select_azure_base_url_or_endpoint(
+            {"api_key": api_key, "azure_endpoint": endpoint, "api_version": version}
         )
+        return _run_key_openai_client(AsyncAzureOpenAI, **params)
     default_base_url = litellm.get_llm_provider(model_id)[3]
     return _run_key_openai_client(AsyncOpenAI, api_key=api_key, base_url=base_url or default_base_url)
 
