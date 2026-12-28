@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import re
+import threading
 from collections.abc import AsyncGenerator
 
 import pytest
@@ -42,6 +43,7 @@ from agentevals.genai.extract import extract_conversation
 from agentevals.loader import load_traces
 from agentevals.otel.decode import decode_json_document
 from agentevals.otel.model import build_traces
+from agentevals.resolvers import reset_resolved_credentials, set_resolved_credentials
 from agentevals.runner import MetricResult
 from otel.builders import agent, assistant, chat, request, span
 
@@ -312,6 +314,46 @@ async def test_every_prebuilt_metric_receives_invocation_events(monkeypatch, met
         assert inv.app_details is not None
 
 
+async def test_evaluator_is_resolved_off_the_event_loop(monkeypatch):
+    threads = []
+    recorder = _RecordingEvaluator()
+    monkeypatch.setattr(
+        builtin_metrics, "get_evaluator", lambda _metric: threads.append(threading.get_ident()) or recorder
+    )
+    actual = _invocation([("a", "1")], [("a", "1", "A")])
+
+    result = await evaluate_builtin_metric("tool_trajectory_avg_score", [actual], [actual], None, 0.5)
+
+    assert result.error is None
+    assert threads and threads[0] != threading.get_ident()
+
+
+async def test_run_key_judge_and_litellm_are_set_up_off_the_event_loop(monkeypatch):
+    from google.adk.models import lite_llm
+
+    threads = {}
+    recorder = _RecordingEvaluator()
+    recorder._judge_model = lite_llm.LiteLlm(model="openai/gpt-4o")
+    monkeypatch.setattr(builtin_metrics, "get_evaluator", lambda _metric: recorder)
+    monkeypatch.setattr(
+        builtin_metrics, "_inject_judge_credential", lambda *_args: threads.setdefault("inject", threading.get_ident())
+    )
+    monkeypatch.setattr(
+        lite_llm, "_ensure_litellm_imported", lambda: threads.setdefault("litellm", threading.get_ident())
+    )
+    token = set_resolved_credentials({"judge": "run-key"})
+    try:
+        result = await evaluate_builtin_metric(
+            "hallucinations_v1", [_invocation([("a", "1")], [])], None, "openai/gpt-4o", 0.5, credential_ref="judge"
+        )
+    finally:
+        reset_resolved_credentials(token)
+
+    assert result.error is None
+    assert set(threads) == {"inject", "litellm"}
+    assert threading.get_ident() not in threads.values()
+
+
 class _ToolUseFakeJudge(BaseLlm):
     prompts: list[str] = []
 
@@ -487,46 +529,6 @@ class TestRegistryBypass:
         monkeypatch.delattr(metric_info_providers, "TokenUsageV1MetricInfoProvider")
         assert builtin_metrics.registered_metric_infos() == registry.get_registered_metrics()
         assert "token_usage_v1" in {m.name for m in builtin_metrics.metric_catalog()}
-
-    async def test_resolving_through_the_registry_does_not_block_the_event_loop(self, monkeypatch):
-        import threading
-        import time
-
-        loop_thread = threading.current_thread()
-        seen = []
-        monkeypatch.delitem(builtin_metrics.DIRECT_EVALUATORS, "token_usage_v1")
-
-        def slow(eval_metric):
-            seen.append(threading.current_thread())
-            time.sleep(0.2)
-            raise RuntimeError("stop here")
-
-        monkeypatch.setattr(builtin_metrics, "get_evaluator", slow)
-        ticks = 0
-
-        async def heartbeat():
-            nonlocal ticks
-            while True:
-                await asyncio.sleep(0.01)
-                ticks += 1
-
-        task = asyncio.create_task(heartbeat())
-        result = await evaluate_builtin_metric("token_usage_v1", [_invocation([], [])], None, None, None)
-        task.cancel()
-        assert result.error == "stop here"
-        assert seen and seen[0] is not loop_thread
-        assert ticks >= 5
-
-    async def test_a_direct_evaluator_is_resolved_without_a_thread_hop(self, monkeypatch):
-        import threading
-
-        seen = []
-        real = builtin_metrics.get_evaluator
-        monkeypatch.setattr(
-            builtin_metrics, "get_evaluator", lambda metric: seen.append(threading.current_thread()) or real(metric)
-        )
-        await evaluate_builtin_metric("token_usage_v1", [_invocation([], [])], None, None, None)
-        assert seen == [threading.current_thread()]
 
     def test_every_registered_metric_is_direct_or_known_to_need_the_registry(self, registry):
         assert set(registry._registry) == set(builtin_metrics.DIRECT_EVALUATORS) | self.REGISTRY_ONLY

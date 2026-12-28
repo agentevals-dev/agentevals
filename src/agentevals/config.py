@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import re
+import sys
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
@@ -46,6 +47,26 @@ MAX_RUBRIC_ID_LENGTH = 128
 
 GroupBy = Literal["auto", "trace", "conversation"]
 
+# LiteLLM providers checked to use only a judge's run key. A provider is left out until checked.
+RUN_KEY_LITELLM_PROVIDERS = frozenset(
+    {
+        "openai",
+        "azure",
+        "azure_ai",
+        "ai21",
+        "anthropic",
+        "bedrock",
+        "cohere",
+        "deepseek",
+        "fireworks_ai",
+        "groq",
+        "mistral",
+        "ollama",
+        "ollama_chat",
+        "together_ai",
+    }
+)
+
 
 class RubricDef(BaseModel):
     """A named property for a rubric metric, without ADK-specific configuration."""
@@ -84,26 +105,29 @@ def judge_kind(model_id: str | None) -> str | None:
     None means ADK does not know the id, so it fails later at run time. A None id is ADK's default judge.
     """
     from google.adk.evaluation.eval_metrics import JudgeModelOptions
-    from google.adk.models.anthropic_llm import AnthropicLlm
-    from google.adk.models.apigee_llm import ApigeeLlm
-    from google.adk.models.google_llm import Gemini
-    from google.adk.models.lite_llm import LiteLlm
     from google.adk.models.registry import LLMRegistry
 
     try:
         cls = LLMRegistry().resolve(model_id or JudgeModelOptions().judge_model)
     except ValueError:
         return None
-    if issubclass(cls, LiteLlm):
-        return "litellm"
-    if issubclass(cls, ApigeeLlm):
+
+    def loaded(module: str, *names: str) -> tuple[type, ...]:
+        # Runs during request validation, often on the event loop, so it must not import the SDKs.
+        # Exact anyway: a class can only subclass these once their module has been imported.
+        found = sys.modules.get(module)
+        return tuple(c for c in (getattr(found, n, None) for n in names) if c is not None)
+
+    if issubclass(cls, loaded("google.adk.models.lite_llm", "LiteLlm")):
+        return "litellm" if (model_id or "").split("/", 1)[0] in RUN_KEY_LITELLM_PROVIDERS else "unsupported"
+    if issubclass(cls, loaded("google.adk.models.apigee_llm", "ApigeeLlm")):
         # Apigee calls its proxy with server credentials and ignores an injected client.
         return "unsupported"
-    if issubclass(cls, Gemini):
+    if issubclass(cls, loaded("google.adk.models.google_llm", "Gemini")):
         return "gemini"
-    if issubclass(cls, AnthropicLlm):
+    if issubclass(cls, loaded("google.adk.models.anthropic_llm", "AnthropicLlm")):
         return "anthropic"
-    if cls in keyed_openai_classes():
+    if cls in loaded("google.adk.integrations.openai", "OpenAILlm", "OpenAIResponsesLlm"):
         return "openai"
     return "unsupported"
 

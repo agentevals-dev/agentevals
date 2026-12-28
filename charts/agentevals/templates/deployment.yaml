@@ -151,40 +151,18 @@ spec:
             {{- end }}
             {{- toYaml $sc | nindent 12 }}
           {{- /* In grpcApi.only mode /api/health listens on 127.0.0.1, out of the kubelet's reach. */}}
+          {{- $grpcHandler := dict "grpc" (dict "port" .Values.service.grpcApi.containerPort) }}
+          {{- $httpHandler := dict "httpGet" (dict "path" "/api/health" "port" "http") }}
+          {{- $grpcReadiness := and .Values.grpcApi.enabled (or .Values.grpcApi.only .Values.grpcApi.grpcReadinessProbe) }}
+          {{- $startup := merge (dict "failureThreshold" 60 "periodSeconds" 10 "timeoutSeconds" 5) (ternary $grpcHandler $httpHandler .Values.grpcApi.only) }}
+          {{- $readiness := merge (dict "initialDelaySeconds" 5 "periodSeconds" 10) (ternary $grpcHandler $httpHandler $grpcReadiness) }}
+          {{- $liveness := merge (dict "initialDelaySeconds" 15 "periodSeconds" 20) (ternary $grpcHandler $httpHandler .Values.grpcApi.only) }}
           startupProbe:
-            {{- if .Values.grpcApi.only }}
-            grpc:
-              port: {{ .Values.service.grpcApi.containerPort }}
-            {{- else }}
-            httpGet:
-              path: /api/health
-              port: http
-            {{- end }}
-            failureThreshold: 60
-            periodSeconds: 10
-            timeoutSeconds: 5
+            {{- include "agentevals.probe" (list $startup .Values.startupProbe) | nindent 12 }}
           readinessProbe:
-            {{- if and .Values.grpcApi.enabled (or .Values.grpcApi.only .Values.grpcApi.grpcReadinessProbe) }}
-            grpc:
-              port: {{ .Values.service.grpcApi.containerPort }}
-            {{- else }}
-            httpGet:
-              path: /api/health
-              port: http
-            {{- end }}
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            {{- include "agentevals.probe" (list $readiness .Values.readinessProbe) | nindent 12 }}
           livenessProbe:
-            {{- if .Values.grpcApi.only }}
-            grpc:
-              port: {{ .Values.service.grpcApi.containerPort }}
-            {{- else }}
-            httpGet:
-              path: /api/health
-              port: http
-            {{- end }}
-            initialDelaySeconds: 15
-            periodSeconds: 20
+            {{- include "agentevals.probe" (list $liveness .Values.livenessProbe) | nindent 12 }}
           {{- if or .Values.ephemeralVolume.enabled .Values.extraVolumeMounts }}
           volumeMounts:
             {{- if .Values.ephemeralVolume.enabled }}

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import inspect
 import logging
+import os
+import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -628,6 +631,29 @@ def get_evaluator(eval_metric: EvalMetric) -> Evaluator:
     return DEFAULT_METRIC_EVALUATOR_REGISTRY.get_evaluator(eval_metric)
 
 
+def _prepare_evaluator(
+    eval_metric: EvalMetric, api_key: str | None, base_url: str | None, api_version: str | None
+) -> Evaluator:
+    """Build the evaluator and its judge. The first call imports ADK's registry and the judge's SDK,
+    which takes seconds, so callers on the event loop run this in a thread."""
+    evaluator = get_evaluator(eval_metric)
+    if api_key:
+        _inject_judge_credential(evaluator, api_key, base_url, api_version)
+    _import_litellm_for_judge(evaluator)
+    return evaluator
+
+
+def _import_litellm_for_judge(evaluator: Evaluator) -> None:
+    """ADK imports LiteLLM inside the first judge call, on the event loop. Import it here instead."""
+    lite_llm = sys.modules.get("google.adk.models.lite_llm")
+    if lite_llm is None or not isinstance(getattr(evaluator, "_judge_model", None), lite_llm.LiteLlm):
+        return
+    # Private ADK function; if a release drops it, the judge still imports LiteLLM on first use.
+    ensure_imported = getattr(lite_llm, "_ensure_litellm_imported", None)
+    if ensure_imported is not None:
+        ensure_imported()
+
+
 def _without_server_headers(client: Any) -> Any:
     """Drops the headers the SDK read from the server's *_CUSTOM_HEADERS env, which can hold the server's keys.
     A copy() or with_options() reads the env again, also OPENAI_ORG_ID and OPENAI_PROJECT_ID."""
@@ -635,11 +661,46 @@ def _without_server_headers(client: Any) -> Any:
     return client
 
 
-def _run_key_openai_client(client: Any) -> Any:
-    """Drops the server's custom headers, org and project from an OpenAI SDK *client* built with a run key."""
-    # The SDK read org and project from the server's OPENAI_ORG_ID and OPENAI_PROJECT_ID.
-    client.organization = client.project = None
-    return _without_server_headers(client)
+# LiteLLM serves these providers through an OpenAI SDK client, which agentevals builds itself.
+_OPENAI_SDK_LITELLM_PROVIDERS = frozenset({"openai", "azure", "ai21"})
+
+_ALWAYS_UNSET = property(lambda self: None, lambda self, value: None)
+
+
+@functools.cache
+def _run_key_client_class(base: type) -> type:
+    """*base* with organization and project always None, because LiteLLM sets OPENAI_ORGANIZATION on a client it gets.
+    The name stays, as the SDK sends it in the user agent."""
+    return type(base.__name__, (base,), {"organization": _ALWAYS_UNSET, "project": _ALWAYS_UNSET})
+
+
+def _run_key_openai_client(client_cls: type, **kwargs: Any) -> Any:
+    """Builds an OpenAI SDK client of *client_cls* that sends none of the server's custom headers, org or project."""
+    return _without_server_headers(_run_key_client_class(client_cls)(**kwargs))
+
+
+def _litellm_openai_client(model_id: str, api_key: str, base_url: str | None, api_version: str | None) -> Any:
+    """The OpenAI SDK client LiteLLM would build for *model_id*, built with only the run key.
+
+    LiteLLM sends to this client's base URL, so it takes the address LiteLLM would use.
+    """
+    import litellm
+    from litellm.litellm_core_utils.url_utils import ensure_api_route
+    from litellm.llms.azure.common_utils import BaseAzureLLM, select_azure_base_url_or_endpoint
+    from openai import AsyncAzureOpenAI, AsyncOpenAI
+
+    if model_id.split("/", 1)[0] == "azure":
+        endpoint = base_url or os.environ.get("AZURE_API_BASE")
+        version = api_version or os.environ.get("AZURE_API_VERSION") or litellm.AZURE_DEFAULT_API_VERSION
+        if BaseAzureLLM.is_azure_v1_api_version(version):
+            v1_base_url = f"{ensure_api_route(endpoint or '', 'openai/v1')}/"
+            return _run_key_openai_client(AsyncOpenAI, api_key=api_key, base_url=v1_base_url)
+        params = select_azure_base_url_or_endpoint(
+            {"api_key": api_key, "azure_endpoint": endpoint, "api_version": version}
+        )
+        return _run_key_openai_client(AsyncAzureOpenAI, **params)
+    default_base_url = litellm.get_llm_provider(model_id)[3]
+    return _run_key_openai_client(AsyncOpenAI, api_key=api_key, base_url=base_url or default_base_url)
 
 
 def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None, api_version: str | None = None):
@@ -657,6 +718,8 @@ def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None,
             kwargs["base_url"] = base_url
         if api_version:
             kwargs["api_version"] = api_version
+        if model_id.split("/", 1)[0] in _OPENAI_SDK_LITELLM_PROVIDERS:
+            kwargs["client"] = _litellm_openai_client(model_id, api_key, base_url, api_version)
         return LiteLlm(model=model_id, **kwargs)
     if kind == "anthropic":
         from anthropic import AsyncAnthropic
@@ -669,7 +732,7 @@ def _build_judge_model(model_id: str, api_key: str, base_url: str | None = None,
     if kind == "openai":
         from openai import AsyncOpenAI
 
-        client = _run_key_openai_client(AsyncOpenAI(api_key=api_key, base_url=base_url or None))
+        client = _run_key_openai_client(AsyncOpenAI, api_key=api_key, base_url=base_url or None)
         return keyed_openai_classes()[cls](model=model_id, client=client)
     if kind != "gemini":
         raise ValueError(f"Judge model '{model_id}' cannot take a run key")
@@ -802,12 +865,8 @@ async def evaluate_builtin_metric(
 
     try:
         eval_metric = build_eval_metric(metric_name, judge_model, threshold, rubrics=rubrics, match_type=match_type)
-        if direct_evaluator_class(metric_name) is not None:
-            evaluator: Evaluator = get_evaluator(eval_metric)
-        else:
-            # ADK's registry takes seconds to import the first time, so keep it off the event loop.
-            evaluator = await asyncio.to_thread(get_evaluator, eval_metric)
 
+        api_key = None
         if credential_ref:
             api_key = get_resolved_credential(credential_ref)
             if not api_key:
@@ -818,7 +877,9 @@ async def evaluate_builtin_metric(
                         f"which is missing or empty in the run's credentialRefs."
                     ),
                 )
-            _inject_judge_credential(evaluator, api_key, judge_base_url, judge_api_version)
+        evaluator: Evaluator = await asyncio.to_thread(
+            _prepare_evaluator, eval_metric, api_key, judge_base_url, judge_api_version
+        )
 
         calls = model_calls or [[] for _ in actual_invocations]
         actual_invocations = _enrich_app_details(

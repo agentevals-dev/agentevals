@@ -12,6 +12,8 @@ import asyncio
 import contextlib
 import logging
 import os
+import subprocess
+import sys
 import threading
 from collections.abc import Iterator
 from email.message import Message
@@ -229,6 +231,11 @@ class TestAdkSeamGuard:
         assert hasattr(evaluator, "_judge_model_options")
         assert evaluator._judge_model_options.judge_model == "openai/gpt-4o"
 
+    def test_lite_llm_exposes_ensure_litellm_imported(self):
+        from google.adk.models import lite_llm
+
+        assert callable(lite_llm._ensure_litellm_imported)
+
     def test_litellm_forwards_api_key_kwarg(self):
         from google.adk.models.lite_llm import LiteLlm
 
@@ -435,6 +442,16 @@ def test_judge_that_cannot_take_a_key_is_refused(monkeypatch):
         BuiltinMetricDef(name="hallucinations_v1", judge_model="claude-sonnet-4-5", credential_ref="judge")
     with pytest.raises(ValueError, match="cannot take a run key"):
         _inject_judge_credential(_judge_evaluator(), "run-key")
+
+
+def test_judge_kind_imports_no_provider_sdk():
+    code = (
+        "import sys; from agentevals.config import judge_kind; "
+        "assert judge_kind('openai/gpt-4o') == 'litellm'; "
+        "print(sorted(m for m in ('anthropic', 'litellm', 'openai') if m in sys.modules))"
+    )
+    result = subprocess.run([sys.executable, "-W", "ignore", "-c", code], capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == "[]"
 
 
 def test_apigee_judge_cannot_take_a_run_key():
