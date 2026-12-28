@@ -172,7 +172,7 @@ evaluators:
 | `jev-latest` or `typesafe/<model>` | TypeSafe | `TYPESAFE_API_KEY` |
 | `openai/gpt-6-luna` with `judge_kind: decision` | OpenAI Decisions | `OPENAI_API_KEY` |
 
-An OpenAI id reads like a chat model, so it needs `judge_kind: decision`. On the command line, use `--judge-model`, `--judge-kind` and `--explain-failures-with`. With `credential_ref`, the decision model uses the run's key, and `judge_base_url` applies as for an LLM judge.
+An OpenAI id reads like a chat model, so it needs `judge_kind: decision`. On the command line, use `--judge-model`, `--judge-kind` and `--explain-failures-with`. A run can mix them with metrics that take no judge, such as `tool_trajectory_avg_score`. With `credential_ref`, the decision model uses the run's key, and `judge_base_url` applies as for an LLM judge.
 
 The decision model sees the same turn an LLM judge does: the user message, tool calls with their results, the tool list and, for the final response metric, the agent's instructions and the final response. Scores combine the same way as with an LLM judge: the metric score is the mean of every rubric score across the scored invocations.
 
