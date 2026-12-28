@@ -199,6 +199,18 @@ export declare type BuiltinEvaluator = Message<"agentevals.api.v1alpha1.BuiltinE
    * @generated from field: optional string judge_api_version = 8;
    */
   judgeApiVersion?: string | undefined;
+
+  /**
+   * @generated from field: agentevals.api.v1alpha1.JudgeKind judge_kind = 9;
+   */
+  judgeKind: JudgeKind;
+
+  /**
+   * LLM judge that explains the rubrics a decision model failed. Uses its provider's environment key.
+   *
+   * @generated from field: string explain_failures_with = 10;
+   */
+  explainFailuresWith: string;
 };
 
 /**
@@ -869,6 +881,38 @@ export enum TrajectoryMatchType {
  * Describes the enum agentevals.api.v1alpha1.TrajectoryMatchType.
  */
 export declare const TrajectoryMatchTypeSchema: GenEnum<TrajectoryMatchType>;
+
+/**
+ * What kind of model judge_model names.
+ *
+ * @generated from enum agentevals.api.v1alpha1.JudgeKind
+ */
+export enum JudgeKind {
+  /**
+   * Decision for ids that name a decision model (gemini-decision-*, jev-*, typesafe/<model>), LLM otherwise.
+   *
+   * @generated from enum value: JUDGE_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: JUDGE_KIND_LLM = 1;
+   */
+  LLM = 1,
+
+  /**
+   * A decision model: one yes or no question per rubric, answered with a probability and no rationale.
+   * Only the rubric_based_final_response_quality_v1 and rubric_based_tool_use_quality_v1 metrics take one.
+   *
+   * @generated from enum value: JUDGE_KIND_DECISION = 2;
+   */
+  DECISION = 2,
+}
+
+/**
+ * Describes the enum agentevals.api.v1alpha1.JudgeKind.
+ */
+export declare const JudgeKindSchema: GenEnum<JudgeKind>;
 
 /**
  * @generated from enum agentevals.api.v1alpha1.EvalStatus

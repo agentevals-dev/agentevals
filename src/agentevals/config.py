@@ -139,6 +139,17 @@ class BuiltinMetricDef(BaseModel):
             "Applies only with credential_ref."
         ),
     )
+    judge_kind: Literal["llm", "decision"] | None = Field(
+        default=None,
+        description=(
+            "Whether judge_model is an LLM judge or a decision model. Unset: decision for ids that name one "
+            "(gemini-decision-*, jev-*, typesafe/<model>), llm otherwise."
+        ),
+    )
+    explain_failures_with: str | None = Field(
+        default=None,
+        description="LLM judge that explains the rubrics a decision model failed. Uses its provider's environment key.",
+    )
 
     @field_validator("trajectory_match_type")
     @classmethod
@@ -181,9 +192,52 @@ class BuiltinMetricDef(BaseModel):
             )
         return self
 
+    def decision_backend(self) -> tuple[str, str] | None:
+        """The (provider, model) of a decision model judge, else None."""
+        from .builtin_metrics import METRICS_NEEDING_LLM
+        from .decision_judges import decision_backend
+
+        if self.name not in METRICS_NEEDING_LLM:
+            return None
+        return decision_backend(self.judge_model, self.judge_kind)
+
+    @model_validator(mode="after")
+    def _decision_judge_fits_metric(self) -> BuiltinMetricDef:
+        from .builtin_metrics import METRICS_NEEDING_LLM
+        from .decision_judges import DECISION_METRICS, decision_backend
+
+        if self.name not in METRICS_NEEDING_LLM:
+            return self
+        if self.judge_kind == "decision" and not self.judge_model:
+            raise ValueError(f"Built-in metric '{self.name}' sets judge_kind: decision, which needs a judge_model")
+        backend = decision_backend(self.judge_model, self.judge_kind)
+        if backend is None:
+            if self.explain_failures_with:
+                raise ValueError(
+                    f"Built-in metric '{self.name}' sets explain_failures_with, which applies only to a decision "
+                    "model judge_model"
+                )
+            return self
+        if self.name not in DECISION_METRICS:
+            raise ValueError(
+                f"Built-in metric '{self.name}' needs an LLM judge, and '{self.judge_model}' is a decision model. "
+                f"Decision models work with: {', '.join(sorted(DECISION_METRICS))}"
+            )
+        if self.judge_api_version is not None:
+            raise ValueError(
+                f"Built-in metric '{self.name}' sets judge_api_version, which a decision model does not take"
+            )
+        if self.explain_failures_with and decision_backend(self.explain_failures_with) is not None:
+            raise ValueError(
+                f"Built-in metric '{self.name}' sets explain_failures_with to a decision model; it needs an LLM judge"
+            )
+        return self
+
     @model_validator(mode="after")
     def _judge_takes_run_settings(self) -> BuiltinMetricDef:
         if not self.credential_ref and self.judge_api_version is None:
+            return self
+        if self.decision_backend() is not None:
             return self
         kind = judge_kind(self.judge_model)
         model = self.judge_model or "the default judge"
@@ -312,6 +366,8 @@ def make_builtin_evaluator_entries(
     judge_model: str | None = None,
     threshold: float | None = None,
     trajectory_match_type: str | None = None,
+    judge_kind: str | None = None,
+    explain_failures_with: str | None = None,
 ) -> list[BuiltinMetricDef]:
     metrics = metric_names if metric_names is not None else ["tool_trajectory_avg_score"]
 
@@ -323,6 +379,8 @@ def make_builtin_evaluator_entries(
                 judge_model=judge_model,
                 threshold=None if name in INFORMATIONAL_METRICS else threshold,
                 trajectory_match_type=trajectory_match_type,
+                judge_kind=judge_kind,
+                explain_failures_with=explain_failures_with,
             )
         )
     return evaluators
@@ -334,6 +392,8 @@ def apply_builtin_overrides(
     judge_model: str | None = None,
     threshold: float | None = None,
     trajectory_match_type: str | None = None,
+    judge_kind: str | None = None,
+    explain_failures_with: str | None = None,
 ) -> list[EvaluatorDef]:
     """Return a new evaluator list with run-level overrides applied to built-ins.
 
@@ -350,6 +410,10 @@ def apply_builtin_overrides(
                 payload["threshold"] = threshold
             if trajectory_match_type is not None:
                 payload["trajectory_match_type"] = trajectory_match_type
+            if judge_kind is not None:
+                payload["judge_kind"] = judge_kind
+            if explain_failures_with is not None:
+                payload["explain_failures_with"] = explain_failures_with
             updated.append(BuiltinMetricDef.model_validate(payload))
         else:
             updated.append(evaluator)

@@ -59,6 +59,16 @@ enum TrajectoryMatchType {
   TRAJECTORY_MATCH_TYPE_ANY_ORDER = 3;
 }
 
+// What kind of model judge_model names.
+enum JudgeKind {
+  // Decision for ids that name a decision model (gemini-decision-*, jev-*, typesafe/<model>), LLM otherwise.
+  JUDGE_KIND_UNSPECIFIED = 0;
+  JUDGE_KIND_LLM = 1;
+  // A decision model: one yes or no question per rubric, answered with a probability and no rationale.
+  // Only the rubric_based_final_response_quality_v1 and rubric_based_tool_use_quality_v1 metrics take one.
+  JUDGE_KIND_DECISION = 2;
+}
+
 // A built-in metric, by name (see ListMetrics), with optional overrides.
 message BuiltinEvaluator {
   string name = 1;
@@ -76,6 +86,9 @@ message BuiltinEvaluator {
   // API version the judge sends. Unset uses the SDK default.
   // Empty sends none, for a Gemini judge_base_url that already has the version.
   optional string judge_api_version = 8;
+  JudgeKind judge_kind = 9;
+  // LLM judge that explains the rubrics a decision model failed. Uses its provider's environment key.
+  string explain_failures_with = 10;
 }
 
 // One property a rubric metric's judge checks.

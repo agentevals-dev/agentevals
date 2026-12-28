@@ -407,6 +407,8 @@ async def test_evaluate_sessions_posts_builtin_evaluator_overrides(monkeypatch):
             "credentialRef": None,
             "judgeBaseUrl": None,
             "judgeApiVersion": None,
+            "judgeKind": None,
+            "explainFailuresWith": None,
         }
     ]
 

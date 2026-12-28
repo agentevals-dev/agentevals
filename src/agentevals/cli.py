@@ -107,7 +107,18 @@ def main(verbose: int) -> None:
     "--judge-model",
     "-j",
     default=None,
-    help="LLM model for judge-based metrics (default: gemini-2.5-flash).",
+    help="Judge for judge-based metrics: an LLM (default: gemini-2.5-flash) or a decision model such as gemini-decision-2.",
+)
+@click.option(
+    "--judge-kind",
+    type=click.Choice(["llm", "decision"], case_sensitive=False),
+    default=None,
+    help="Whether --judge-model is an LLM or a decision model. Needed for decision models whose id reads like a chat model.",
+)
+@click.option(
+    "--explain-failures-with",
+    default=None,
+    help="LLM judge that explains the rubrics a decision model failed.",
 )
 @click.option(
     "--threshold",
@@ -162,6 +173,8 @@ def run(
     metric: tuple[str, ...] | None,
     trace_format: str | None,
     judge_model: str | None,
+    judge_kind: str | None,
+    explain_failures_with: str | None,
     threshold: float | None,
     trajectory_match_type: str | None,
     output: str,
@@ -186,17 +199,23 @@ def run(
                 judge_model=judge_model,
                 threshold=threshold,
                 trajectory_match_type=trajectory_match_type,
+                judge_kind=judge_kind,
+                explain_failures_with=explain_failures_with,
             )
             by_name = {e.name: e for e in config.evaluators}
             for ev in cli_evaluators:
                 by_name[ev.name] = ev
             config.evaluators = list(by_name.values())
-        elif judge_model is not None or threshold is not None or trajectory_match_type is not None:
+        elif any(
+            v is not None for v in (judge_model, threshold, trajectory_match_type, judge_kind, explain_failures_with)
+        ):
             config.evaluators = apply_builtin_overrides(
                 config.evaluators,
                 judge_model=judge_model,
                 threshold=threshold,
                 trajectory_match_type=trajectory_match_type,
+                judge_kind=judge_kind,
+                explain_failures_with=explain_failures_with,
             )
     else:
         config = EvalRunConfig(
@@ -206,6 +225,8 @@ def run(
                 judge_model=judge_model,
                 threshold=threshold,
                 trajectory_match_type=trajectory_match_type,
+                judge_kind=judge_kind,
+                explain_failures_with=explain_failures_with,
             ),
         )
 

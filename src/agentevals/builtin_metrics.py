@@ -38,9 +38,12 @@ from .config import (
     judge_kind,
     keyed_openai_classes,
 )
+from .decision_judges import DecisionRubricEvaluator, DecisionRubricScore, build_classifier
 from .resolvers import get_resolved_credential
 
 logger = logging.getLogger(__name__)
+
+_DECISION_DETAIL_FIELDS = {"probability", "confidence", "refused", "rationale_by", "explainer_disagrees"}
 
 METRICS_NEEDING_EXPECTED = {
     "tool_trajectory_avg_score",
@@ -383,12 +386,17 @@ def extract_rubric_details(
     """
 
     def _score(rubric_score: Any, texts: dict[str, str]) -> dict[str, Any]:
-        return {
+        out = {
             "rubric_id": rubric_score.rubric_id,
             "rubric_text": texts.get(rubric_score.rubric_id, ""),
             "score": rubric_score.score,
             "rationale": rubric_score.rationale,
         }
+        if isinstance(rubric_score, DecisionRubricScore):
+            out.update(rubric_score.model_dump(include=_DECISION_DETAIL_FIELDS, exclude_none=True))
+            if not rubric_score.refused:
+                out.pop("refused", None)
+        return out
 
     overall_texts = _rubric_texts(criterion_rubrics or [])
     disagreeing: list[str] = []
@@ -656,6 +664,8 @@ async def evaluate_builtin_metric(
     rubrics: list[str | Rubric] | None = None,
     case_rubrics: list[Rubric] | None = None,
     model_calls: list[list[InvocationEvent]] | None = None,
+    decision_backend: tuple[str, str] | None = None,
+    explain_failures_with: str | None = None,
 ):
     """Evaluate a built-in metric. Case rubrics apply to every invocation;
     invocation rubrics apply by position, with their ADK types unchanged.
@@ -700,9 +710,7 @@ async def evaluate_builtin_metric(
             )
 
     try:
-        eval_metric = build_eval_metric(metric_name, judge_model, threshold, rubrics=rubrics, match_type=match_type)
-        evaluator: Evaluator = get_evaluator(eval_metric)
-
+        api_key = None
         if credential_ref:
             api_key = get_resolved_credential(credential_ref)
             if not api_key:
@@ -713,7 +721,28 @@ async def evaluate_builtin_metric(
                         f"which is missing or empty in the run's credentialRefs."
                     ),
                 )
-            _inject_judge_credential(evaluator, api_key, judge_base_url, judge_api_version)
+
+        decision_judge: DecisionRubricEvaluator | None = None
+        if decision_backend:
+            # The ADK evaluator only selects rubrics here, so it gets the default judge, which it never calls.
+            eval_metric = build_eval_metric(metric_name, None, threshold, rubrics=rubrics)
+            # A run's base URL is honored only with its key, so an environment key never goes to a configured host.
+            classifier = build_classifier(
+                *decision_backend, api_key=api_key, base_url=judge_base_url if api_key else None
+            )
+            decision_judge = DecisionRubricEvaluator(
+                get_evaluator(eval_metric),
+                classifier,
+                metric_name=metric_name,
+                threshold=eval_metric.threshold,
+                explain_with=explain_failures_with,
+            )
+            evaluator = decision_judge
+        else:
+            eval_metric = build_eval_metric(metric_name, judge_model, threshold, rubrics=rubrics, match_type=match_type)
+            evaluator = get_evaluator(eval_metric)
+            if api_key:
+                _inject_judge_credential(evaluator, api_key, judge_base_url, judge_api_version)
 
         calls = model_calls or [[] for _ in actual_invocations]
         actual_invocations = _enrich_app_details(
@@ -742,8 +771,15 @@ async def evaluate_builtin_metric(
             details = extract_trajectory_details(eval_result)
         elif metric_name in RUBRIC_METRIC_TYPES or has_rubric_scores(eval_result):
             details = extract_rubric_details(eval_result, rubric_objects, RUBRIC_METRIC_TYPES.get(metric_name))
-            if rubric_warnings or "warnings" in details:
-                details["warnings"] = [*rubric_warnings, *details.get("warnings", [])]
+            if decision_judge is not None:
+                details["judge"] = {"kind": "decision", "model": judge_model}
+                if explain_failures_with:
+                    details["judge"]["explain_failures_with"] = explain_failures_with
+                if "reason" in decision_judge.notes:
+                    details["reason"] = decision_judge.notes["reason"]
+            notes_warnings = decision_judge.notes.get("warnings", []) if decision_judge else []
+            if rubric_warnings or notes_warnings or "warnings" in details:
+                details["warnings"] = [*rubric_warnings, *details.get("warnings", []), *notes_warnings]
 
         return MetricResult(
             metric_name=metric_name,
