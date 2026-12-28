@@ -122,7 +122,7 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'live'", specifier = ">=0.27.0" },
     { name = "idna", specifier = ">=3.18" },
     { name = "kubernetes", marker = "extra == 'kubernetes'", specifier = ">=36.0.0" },
-    { name = "litellm", specifier = ">=1.85.7" },
+    { name = "litellm", specifier = ">=1.109.0" },
     { name = "mcp", marker = "extra == 'live'", specifier = ">=1.28.1,<2" },
     { name = "multidict", specifier = ">=6.9.1" },
     { name = "nltk", specifier = ">=3.10.2" },
