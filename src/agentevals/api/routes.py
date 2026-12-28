@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import logging
@@ -312,7 +313,8 @@ async def get_config(request: Request):
 
 @router.get("/metrics", response_model=StandardResponse[list[MetricInfo]])
 async def list_metrics():
-    return StandardResponse(data=[MetricInfo(**dataclasses.asdict(m)) for m in metric_catalog()])
+    catalog = await asyncio.to_thread(metric_catalog)
+    return StandardResponse(data=[MetricInfo(**dataclasses.asdict(m)) for m in catalog])
 
 
 @router.post("/validate/eval-set", response_model=StandardResponse[EvalSetValidation])

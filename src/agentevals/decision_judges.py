@@ -15,11 +15,13 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Iterable
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from google.adk.evaluation.eval_metrics import EvalStatus
 from google.adk.evaluation.eval_rubrics import RubricScore
 from pydantic import Field
+
+from .config import DECISION_METRICS
 
 if TYPE_CHECKING:
     from google.adk.evaluation.eval_case import Invocation
@@ -27,20 +29,6 @@ if TYPE_CHECKING:
     from google.adk.evaluation.evaluator import EvaluationResult, PerInvocationResult
 
 logger = logging.getLogger(__name__)
-
-JudgeKind = Literal["llm", "decision"]
-
-DECISION_METRICS = {
-    "rubric_based_final_response_quality_v1": "final",
-    "rubric_based_tool_use_quality_v1": "tool",
-}
-
-_GEMINI_DECISION = re.compile(r"^gemini-decision[\w.-]*$")
-_JEV = re.compile(r"^jev[\w.-]*$")
-_PREFIXES = {"gemini/": "gemini", "openai/": "openai", "typesafe/": "typesafe"}
-SUPPORTED_FORMS = (
-    "gemini-decision-*, jev-*, typesafe/<model>, or gemini/<model> and openai/<model> with judge_kind: decision"
-)
 
 MAX_CONCURRENT_CALLS = 8
 MAX_ERROR_CHARS = 500
@@ -52,31 +40,6 @@ RETRY_DELAYS = (1.0, 4.0)
 _RETRYABLE_STATUS = re.compile(r"request failed with (408|429|500|502|503|504|529)\b")
 
 _QUESTION = "Is this statement about the agent's turn true? {text}"
-
-
-def decision_backend(model_id: str | None, judge_kind: JudgeKind | None = None) -> tuple[str, str] | None:
-    """The (provider, model) a judge id runs on when it is a decision model, else None.
-
-    Ids that name a decision model run as one unless judge_kind is "llm". Ids that read like a chat
-    model, such as openai/gpt-6-luna, need judge_kind "decision".
-    """
-    if judge_kind == "llm" or not model_id:
-        return None
-    provider, model = next(
-        ((p, model_id[len(prefix) :]) for prefix, p in _PREFIXES.items() if model_id.startswith(prefix)),
-        (None, model_id),
-    )
-    if provider in (None, "gemini") and _GEMINI_DECISION.match(model):
-        return "gemini", model
-    if provider == "typesafe" or (provider is None and _JEV.match(model)):
-        return "typesafe", model
-    if judge_kind == "decision":
-        if provider in ("gemini", "openai") and model:
-            return provider, model
-        raise ValueError(
-            f"judge model '{model_id}' is not a decision model agentevals can call. Use {SUPPORTED_FORMS}."
-        )
-    return None
 
 
 def build_classifier(provider: str, model: str, api_key: str | None = None, base_url: str | None = None) -> Any:
@@ -283,7 +246,7 @@ class DecisionRubricEvaluator:
     async def _explain(self, plans: list[tuple[Invocation, list[Rubric]]], results: list[PerInvocationResult]) -> None:
         from google.adk.evaluation.eval_metrics import EvalMetric, JudgeModelOptions, RubricsBasedCriterion
 
-        from .builtin_metrics import get_evaluator
+        from .builtin_metrics import _prepare_evaluator
 
         async def explain_one(inv: Invocation, rubrics: list[Rubric], result: PerInvocationResult) -> None:
             failed_ids = {s.rubric_id for s in result.rubric_scores or [] if s.score == 0.0}
@@ -296,7 +259,7 @@ class DecisionRubricEvaluator:
                 rubrics=failed,
             )
             metric = EvalMetric(metric_name=self._metric_name, criterion=criterion)
-            explainer = await asyncio.to_thread(get_evaluator, metric)
+            explainer = await asyncio.to_thread(_prepare_evaluator, metric, None, None, None)
             explained = await explainer.evaluate_invocations([inv.model_copy(update={"rubrics": None})])
             per = explained.per_invocation_results[0] if explained.per_invocation_results else None
             by_id = {s.rubric_id: s for s in (per.rubric_scores or [])} if per else {}

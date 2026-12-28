@@ -203,6 +203,29 @@ grpcApi:
 resources: {}
 
 # ==============================================================================
+# Probes
+# ==============================================================================
+
+# Fields you set override the matching fields of the default probe, which keeps
+# its handler and the rest of its timings. Setting a handler (httpGet, grpc,
+# tcpSocket or exec) replaces the default handler. With grpcApi.only=true,
+# /api/health is not reachable from the kubelet: use grpc on the gRPC API port.
+
+# -- Custom startup probe
+# @default -- httpGet /api/health on port http (grpc on the gRPC API port when grpcApi.only), periodSeconds=10, timeoutSeconds=5, failureThreshold=60
+startupProbe: {}
+# -- Custom readiness probe
+# @default -- httpGet /api/health on port http (grpc when grpcApi.only or grpcApi.grpcReadinessProbe), initialDelaySeconds=5, periodSeconds=10
+readinessProbe: {}
+# -- Custom liveness probe
+# @default -- httpGet /api/health on port http (grpc when grpcApi.only), initialDelaySeconds=15, periodSeconds=20
+livenessProbe: {}
+# Example, for a server that can be busy for longer than the default allows:
+#   livenessProbe:
+#     timeoutSeconds: 5
+#     failureThreshold: 6
+
+# ==============================================================================
 # Scheduling
 # ==============================================================================
 
@@ -288,9 +311,8 @@ database:
     autoMigrate: true
     # -- Seconds the startup will spend retrying the initial Postgres
     # connection before the pod aborts. Default 600s matches the chart's
-    # hard-coded startupProbe budget (failureThreshold 60 x periodSeconds
-    # 10). Going above 600s requires overriding the probe in your own
-    # downstream template.
+    # default startupProbe budget (failureThreshold 60 x periodSeconds 10).
+    # Going above 600s requires raising that budget with startupProbe.
     connectTimeoutSeconds: 600
     # -- Bundled Postgres instance for development and evaluation only.
     # Not suitable for production. Deployed when enabled is true and url /

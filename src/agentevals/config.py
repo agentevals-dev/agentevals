@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import re
+import sys
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
@@ -36,6 +37,30 @@ RUBRIC_METRIC_TYPES = {
 # metric registry loads every evaluator; a test holds it equal to ADK's requires_threshold flags.
 INFORMATIONAL_METRICS = frozenset(
     {"tool_call_count_v1", "inference_call_count_v1", "token_usage_v1", "invocation_duration_v1"}
+)
+
+# Built-in metrics that call an LLM judge.
+METRICS_NEEDING_LLM = frozenset(
+    {
+        "final_response_match_v2",
+        "rubric_based_final_response_quality_v1",
+        "hallucinations_v1",
+        "rubric_based_tool_use_quality_v1",
+        "rubric_based_multi_turn_trajectory_quality_v1",
+        "per_turn_user_simulator_quality_v1",
+    }
+)
+
+# Metrics a decision model can judge, with the part of the turn each one scores.
+DECISION_METRICS = {
+    "rubric_based_final_response_quality_v1": "final",
+    "rubric_based_tool_use_quality_v1": "tool",
+}
+_GEMINI_DECISION = re.compile(r"^gemini-decision[\w.-]*$")
+_JEV = re.compile(r"^jev[\w.-]*$")
+_DECISION_PREFIXES = {"gemini/": "gemini", "openai/": "openai", "typesafe/": "typesafe"}
+_DECISION_FORMS = (
+    "gemini-decision-*, jev-*, typesafe/<model>, or gemini/<model> and openai/<model> with judge_kind: decision"
 )
 
 # Caps on the rubrics the judge gets per invocation. The config check here runs first.
@@ -78,32 +103,60 @@ def keyed_openai_classes() -> dict[type, type]:
     return {OpenAILlm: JudgeOpenAILlm, OpenAIResponsesLlm: JudgeOpenAIResponsesLlm}
 
 
+def decision_model(model_id: str | None, kind: str | None = None) -> tuple[str, str] | None:
+    """The (provider, model) a judge id runs on when it is a decision model, else None.
+
+    Ids that name a decision model run as one unless kind is "llm". Ids that read like a chat model,
+    such as openai/gpt-6-luna, need kind "decision". Parses the id only, so validation imports no SDK.
+    """
+    if kind == "llm" or not model_id:
+        return None
+    provider, model = next(
+        ((p, model_id[len(prefix) :]) for prefix, p in _DECISION_PREFIXES.items() if model_id.startswith(prefix)),
+        (None, model_id),
+    )
+    if provider in (None, "gemini") and _GEMINI_DECISION.match(model):
+        return "gemini", model
+    if provider == "typesafe" or (provider is None and _JEV.match(model)):
+        return "typesafe", model
+    if kind == "decision":
+        if provider in ("gemini", "openai") and model:
+            return provider, model
+        raise ValueError(
+            f"judge model '{model_id}' is not a decision model agentevals can call. Use {_DECISION_FORMS}."
+        )
+    return None
+
+
 def judge_kind(model_id: str | None) -> str | None:
     """How a run key reaches the judge *model_id*: litellm, gemini, anthropic, openai or unsupported.
 
     None means ADK does not know the id, so it fails later at run time. A None id is ADK's default judge.
     """
     from google.adk.evaluation.eval_metrics import JudgeModelOptions
-    from google.adk.models.anthropic_llm import AnthropicLlm
-    from google.adk.models.apigee_llm import ApigeeLlm
-    from google.adk.models.google_llm import Gemini
-    from google.adk.models.lite_llm import LiteLlm
     from google.adk.models.registry import LLMRegistry
 
     try:
         cls = LLMRegistry().resolve(model_id or JudgeModelOptions().judge_model)
     except ValueError:
         return None
-    if issubclass(cls, LiteLlm):
+
+    def loaded(module: str, *names: str) -> tuple[type, ...]:
+        # Runs during request validation, often on the event loop, so it must not import the SDKs.
+        # Exact anyway: a class can only subclass these once their module has been imported.
+        found = sys.modules.get(module)
+        return tuple(c for c in (getattr(found, n, None) for n in names) if c is not None)
+
+    if issubclass(cls, loaded("google.adk.models.lite_llm", "LiteLlm")):
         return "litellm"
-    if issubclass(cls, ApigeeLlm):
+    if issubclass(cls, loaded("google.adk.models.apigee_llm", "ApigeeLlm")):
         # Apigee calls its proxy with server credentials and ignores an injected client.
         return "unsupported"
-    if issubclass(cls, Gemini):
+    if issubclass(cls, loaded("google.adk.models.google_llm", "Gemini")):
         return "gemini"
-    if issubclass(cls, AnthropicLlm):
+    if issubclass(cls, loaded("google.adk.models.anthropic_llm", "AnthropicLlm")):
         return "anthropic"
-    if cls in keyed_openai_classes():
+    if cls in loaded("google.adk.integrations.openai", "OpenAILlm", "OpenAIResponsesLlm"):
         return "openai"
     return "unsupported"
 
@@ -194,23 +247,17 @@ class BuiltinMetricDef(BaseModel):
 
     def decision_backend(self) -> tuple[str, str] | None:
         """The (provider, model) of a decision model judge, else None."""
-        from .builtin_metrics import METRICS_NEEDING_LLM
-        from .decision_judges import decision_backend
-
         if self.name not in METRICS_NEEDING_LLM:
             return None
-        return decision_backend(self.judge_model, self.judge_kind)
+        return decision_model(self.judge_model, self.judge_kind)
 
     @model_validator(mode="after")
     def _decision_judge_fits_metric(self) -> BuiltinMetricDef:
-        from .builtin_metrics import METRICS_NEEDING_LLM
-        from .decision_judges import DECISION_METRICS, decision_backend
-
         if self.name not in METRICS_NEEDING_LLM:
             return self
         if self.judge_kind == "decision" and not self.judge_model:
             raise ValueError(f"Built-in metric '{self.name}' sets judge_kind: decision, which needs a judge_model")
-        backend = decision_backend(self.judge_model, self.judge_kind)
+        backend = decision_model(self.judge_model, self.judge_kind)
         if backend is None:
             if self.explain_failures_with:
                 raise ValueError(
@@ -227,7 +274,7 @@ class BuiltinMetricDef(BaseModel):
             raise ValueError(
                 f"Built-in metric '{self.name}' sets judge_api_version, which a decision model does not take"
             )
-        if self.explain_failures_with and decision_backend(self.explain_failures_with) is not None:
+        if self.explain_failures_with and decision_model(self.explain_failures_with) is not None:
             raise ValueError(
                 f"Built-in metric '{self.name}' sets explain_failures_with to a decision model; it needs an LLM judge"
             )
