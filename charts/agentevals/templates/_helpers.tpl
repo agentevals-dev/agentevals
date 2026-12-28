@@ -164,3 +164,25 @@ Secret name holding POSTGRES_PASSWORD for the bundled Postgres instance.
 {{- define "agentevals.passwordSecretName" -}}
 {{- printf "%s-postgresql" (include "agentevals.fullname" .) -}}
 {{- end -}}
+
+{{/*
+A container probe: the chart default with the user's fields set over it, one key
+at a time so a 0 still overrides. A handler the user sets replaces the default
+handler. Takes (list default override).
+*/}}
+{{- define "agentevals.probe" -}}
+{{- $probe := deepCopy (index . 0) -}}
+{{- $override := index . 1 | default dict -}}
+{{- $handlers := list "httpGet" "grpc" "tcpSocket" "exec" -}}
+{{- range $handlers -}}
+{{- if hasKey $override . -}}
+{{- range $handlers -}}
+{{- $_ := unset $probe . -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $key, $value := $override -}}
+{{- $_ := set $probe $key $value -}}
+{{- end -}}
+{{- toYaml $probe -}}
+{{- end -}}
