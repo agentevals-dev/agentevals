@@ -47,6 +47,26 @@ MAX_RUBRIC_ID_LENGTH = 128
 
 GroupBy = Literal["auto", "trace", "conversation"]
 
+# LiteLLM providers checked to use only a judge's run key. A provider is left out until checked.
+RUN_KEY_LITELLM_PROVIDERS = frozenset(
+    {
+        "openai",
+        "azure",
+        "azure_ai",
+        "ai21",
+        "anthropic",
+        "bedrock",
+        "cohere",
+        "deepseek",
+        "fireworks_ai",
+        "groq",
+        "mistral",
+        "ollama",
+        "ollama_chat",
+        "together_ai",
+    }
+)
+
 
 class RubricDef(BaseModel):
     """A named property for a rubric metric, without ADK-specific configuration."""
@@ -99,7 +119,7 @@ def judge_kind(model_id: str | None) -> str | None:
         return tuple(c for c in (getattr(found, n, None) for n in names) if c is not None)
 
     if issubclass(cls, loaded("google.adk.models.lite_llm", "LiteLlm")):
-        return "litellm"
+        return "litellm" if (model_id or "").split("/", 1)[0] in RUN_KEY_LITELLM_PROVIDERS else "unsupported"
     if issubclass(cls, loaded("google.adk.models.apigee_llm", "ApigeeLlm")):
         # Apigee calls its proxy with server credentials and ignores an injected client.
         return "unsupported"
