@@ -29,19 +29,23 @@ touches ``opentelemetry._logs`` for emitting.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from ._semconv import (
     AGENTEVALS_EVAL_CASE_ID,
     AGENTEVALS_EVAL_RUN_ID,
     AGENTEVALS_EVAL_SET_ID,
+    AGENTEVALS_EVALUATION_SCORE_THRESHOLD,
     AGENTEVALS_EVALUATOR_TYPE,
     ERROR_TYPE,
+    EXCEPTION_MESSAGE,
     GEN_AI_AGENT_NAME,
     GEN_AI_CONVERSATION_ID,
     GEN_AI_EVALUATION_EXPLANATION,
@@ -74,6 +78,7 @@ ENABLE_ENV = "AGENTEVALS_EVALUATION_EVENTS"
 EXPLANATION_ENV = "AGENTEVALS_EVALUATION_EVENTS_EXPLANATION"
 MAX_EXPLANATION_CHARS = 2048
 FAILURE_LOG_INTERVAL_SECONDS = 60.0
+FLUSH_TIMEOUT_SECONDS = 5.0
 
 LABEL_PASS = "pass"
 LABEL_FAIL = "fail"
@@ -128,13 +133,56 @@ def _evaluator_type(evaluator: EvaluatorDef | None) -> str | None:
     return AgentevalsEvaluatorTypeValues.DETERMINISTIC
 
 
-def _explanation(metric: MetricResult) -> str | None:
-    details = metric.details or {}
+def _threshold(evaluator: EvaluatorDef | None) -> float | None:
+    if evaluator is None:
+        return None
+    if evaluator.type != "builtin":
+        return evaluator.threshold
+    from .builtin_metrics import DEFAULT_THRESHOLD
+    from .config import INFORMATIONAL_METRICS
+
+    if evaluator.name in INFORMATIONAL_METRICS:
+        return None
+    return evaluator.threshold if evaluator.threshold is not None else DEFAULT_THRESHOLD
+
+
+def _explanation(metric: MetricResult, index: int | None = None) -> str | None:
+    """The metric's own explanation, else the judge's rubric rationales for the turn at ``index``."""
+    details = metric.details if isinstance(metric.details, Mapping) else {}
     for key in ("explanation", "rationale", "reason"):
         value = details.get(key)
-        if isinstance(value, str) and value:
-            return value[:MAX_EXPLANATION_CHARS]
-    return None
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:MAX_EXPLANATION_CHARS]
+    per_invocation = details.get("per_invocation")
+    if index is None or not isinstance(per_invocation, list) or index >= len(per_invocation):
+        return None
+    turn = per_invocation[index]
+    return _rubric_rationales(turn.get("rubric_scores") if isinstance(turn, Mapping) else None)
+
+
+def _rubric_rationales(scores: Any) -> str | None:
+    """One ``rubric_id: rationale`` line per rubric, lowest score first, all within the limit.
+
+    Lowest first so a ``fail`` leads with the rubrics that failed. The limit is shared: short lines
+    stay whole, long ones split what is left and end in an ellipsis, so every rubric shows.
+    """
+    if not isinstance(scores, list):
+        return None
+    rated = [
+        (s.get("score") if isinstance(s.get("score"), (int, float)) else float("inf"), s.get("rubric_id"), text)
+        for s in scores
+        if isinstance(s, Mapping) and isinstance(s.get("rationale"), str) and (text := s["rationale"].strip())
+    ]
+    if not rated:
+        return None
+    lines = [f"{rubric_id}: {text}" for _, rubric_id, text in sorted(rated, key=lambda r: r[0])]
+    budget = MAX_EXPLANATION_CHARS - (len(lines) - 1)
+    for placed, i in enumerate(sorted(range(len(lines)), key=lambda i: len(lines[i]))):
+        share = max(budget // (len(lines) - placed), 1)
+        if len(lines[i]) > share:
+            lines[i] = lines[i][: share - 1] + "\u2026"
+        budget -= len(lines[i])
+    return "\n".join(lines)
 
 
 def evaluated_span(turn: Turn) -> tuple[str, str]:
@@ -240,25 +288,29 @@ class EvaluationEmitter:
             evaluator_type = _evaluator_type(by_name.get(metric.metric_name))
             if evaluator_type:
                 base[AGENTEVALS_EVALUATOR_TYPE] = evaluator_type
-            explanation = _explanation(metric) if self.explanation else None
-
+            threshold = _threshold(by_name.get(metric.metric_name))
+            if threshold is not None:
+                base[AGENTEVALS_EVALUATION_SCORE_THRESHOLD] = float(threshold)
             per_turn = metric.per_invocation_scores
             if metric.error:
-                items = [(turns[-1], None, None)]
+                items = [(turns[-1], None, None, None)]
             elif per_turn and len(per_turn) <= len(turns):
                 statuses = metric.per_invocation_statuses
                 items = [
-                    (turns[i], score, statuses[i] if i < len(statuses) else None) for i, score in enumerate(per_turn)
+                    (turns[i], score, statuses[i] if i < len(statuses) else None, i) for i, score in enumerate(per_turn)
                 ]
             else:
-                items = [(turns[-1], metric.score, metric.eval_status)]
+                items = [(turns[-1], metric.score, metric.eval_status, None)]
 
-            for turn, score, status in items:
+            for turn, score, status, index in items:
+                explanation = _explanation(metric, index) if self.explanation else None
                 ref = evaluated_span(turn)
                 span = spans.get(ref)
                 attrs = dict(base)
                 if metric.error:
                     attrs[ERROR_TYPE] = metric.error_type or ErrorTypeValues.OTHER
+                    if self.explanation:
+                        attrs[EXCEPTION_MESSAGE] = metric.error[:MAX_EXPLANATION_CHARS]
                 else:
                     if score is not None:
                         attrs[GEN_AI_EVALUATION_SCORE_VALUE] = float(score)
@@ -279,13 +331,13 @@ class EvaluationEmitter:
                 emitted += 1
         return emitted
 
-    def _log_failure(self, message: str) -> None:
+    def _log_failure(self, message: str, *, exc_info: bool = True) -> None:
         with self._lock:
             now = time.monotonic()
             if self._last_failure_log is not None and now - self._last_failure_log < FAILURE_LOG_INTERVAL_SECONDS:
                 return
             self._last_failure_log = now
-        logger.warning(message, exc_info=True)
+        logger.warning(message, exc_info=exc_info)
 
     def flush(self, timeout_millis: int = 10_000) -> None:
         try:
@@ -325,6 +377,28 @@ def get_emitter() -> EvaluationEmitter | None:
 def flush() -> None:
     if _emitter is not None:
         _emitter.flush()
+
+
+# One thread for flushes: the SDK's force_flush ignores its timeout and blocks while the exporter
+# retries an unreachable collector, and a stuck flush must not hold a thread of the default pool.
+_flush_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agentevals-flush")
+
+
+async def flush_bounded(timeout: float | None = None) -> bool:
+    """Flush, waiting at most ``timeout`` seconds (:data:`FLUSH_TIMEOUT_SECONDS` by default).
+
+    Returns whether the flush finished in time. One that did not keeps running in the background.
+    """
+    emitter = _emitter
+    if emitter is None:
+        return True
+    pending = asyncio.wrap_future(_flush_executor.submit(emitter.flush))
+    try:
+        await asyncio.wait_for(asyncio.shield(pending), FLUSH_TIMEOUT_SECONDS if timeout is None else timeout)
+        return True
+    except TimeoutError:
+        emitter._log_failure("Evaluation result events are still being exported; not waiting for them", exc_info=False)
+        return False
 
 
 def shutdown() -> None:

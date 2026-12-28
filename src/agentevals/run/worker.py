@@ -168,7 +168,7 @@ class AsyncRunWorker:
                 trace_progress_callback=_trace_progress,
                 run_id=str(run.run_id),
             )
-        await asyncio.to_thread(emit.flush)
+        await emit.flush_bounded()
 
         results = build_results(run.run_id, params, run_result)
         await self._results.upsert_many(run.run_id, results)

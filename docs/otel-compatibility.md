@@ -14,7 +14,7 @@ agentevals reads standard OpenTelemetry GenAI telemetry: spans, plus log events 
 | Errors | Span status ERROR and `error.type`. |
 | Sessions | One of the keys in [Sessions](#sessions). |
 
-Message content is optional. Without it you still get tools, tokens, errors and latency, but text based metrics have nothing to score.
+Message content is optional. Without it you still get tools, tokens, errors and latency, but text based metrics have nothing to score: they report `NOT_EVALUATED`, with the reason in `details.reason`.
 
 ## Producer setup
 

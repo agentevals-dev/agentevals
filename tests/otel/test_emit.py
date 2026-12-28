@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,7 @@ from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 
 from agentevals import custom_evaluators
 from agentevals import evaluation_events as emit
+from agentevals.api.evaluation import Done, Evaluation, stream_evaluation
 from agentevals.api.rpc import convert
 from agentevals.config import BuiltinMetricDef, CodeEvaluatorDef, EvalParams
 from agentevals.genai.extract import extract_conversation
@@ -32,6 +35,7 @@ ALLOWED = {
     "gen_ai.conversation.id",
     "gen_ai.response.id",
     "agentevals.evaluator.type",
+    "agentevals.evaluation.score.threshold",
     "agentevals.eval.run.id",
     "agentevals.eval.case.id",
     "agentevals.eval.set.id",
@@ -145,6 +149,29 @@ class TestRecords:
         )
         assert attrs["error.type"] == "TimeoutError"
         assert "gen_ai.evaluation.score.value" not in attrs and "gen_ai.evaluation.score.label" not in attrs
+        assert "exception.message" not in attrs
+
+    def test_evaluator_error_message_only_with_the_flag(self):
+        conversation, index = _two_turns()
+        metric = MetricResult(metric_name="judge", error="boom", error_type="TimeoutError")
+        evaluators = [CodeEvaluatorDef(name="judge", path="judge.py")]
+        [record] = _emit(conversation, index, [metric], evaluators, explanation=True)
+        assert record.attributes["exception.message"] == "boom"
+
+    @pytest.mark.parametrize(
+        ("evaluator", "threshold"),
+        [
+            (BuiltinMetricDef(name="tool_trajectory_avg_score"), 0.5),
+            (BuiltinMetricDef(name="tool_trajectory_avg_score", threshold=0.8), 0.8),
+            (BuiltinMetricDef(name="token_usage_v1"), None),
+            (CodeEvaluatorDef(name="tool_trajectory_avg_score", path="j.py", threshold=0.7), 0.7),
+        ],
+    )
+    def test_threshold_in_effect_is_recorded(self, evaluator, threshold):
+        conversation, index = _two_turns()
+        metric = MetricResult(metric_name=evaluator.name, score=1.0, eval_status="PASSED")
+        [record] = _emit(conversation, index, [metric], [evaluator])
+        assert record.attributes.get("agentevals.evaluation.score.threshold") == threshold
 
     def test_not_evaluated_is_labelled_and_explained_only_with_the_flag(self):
         conversation, index = _two_turns()
@@ -154,6 +181,67 @@ class TestRecords:
         assert quiet["gen_ai.evaluation.score.label"] == "not_evaluated"
         assert "gen_ai.evaluation.explanation" not in quiet
         assert loud["gen_ai.evaluation.explanation"] == "no eval set provided"
+
+    def test_each_turn_explains_with_its_own_rubric_rationales(self):
+        conversation, index = _two_turns()
+        judge = BuiltinMetricDef(name="rubric_based_final_response_quality_v1")
+        metric = MetricResult(
+            metric_name=judge.name,
+            score=0.5,
+            eval_status="FAILED",
+            per_invocation_scores=[None, 0.5],
+            per_invocation_statuses=["NOT_EVALUATED", "FAILED"],
+            details={
+                "per_invocation": [
+                    {"rubric_scores": [{"rubric_id": "concise", "rationale": None}]},
+                    {
+                        "rubric_scores": [
+                            {"rubric_id": "concise", "rationale": "Too long."},
+                            {"rubric_id": "polite", "rationale": "Greets the user."},
+                        ]
+                    },
+                ]
+            },
+        )
+        attrs = [dict(r.attributes) for r in _emit(conversation, index, [metric], [judge], explanation=True)]
+        assert [a.get("gen_ai.evaluation.explanation") for a in attrs] == [
+            None,
+            "concise: Too long.\npolite: Greets the user.",
+        ]
+
+    def _rubric_explanation(self, details: dict) -> str | None:
+        conversation, index = _two_turns()
+        judge = BuiltinMetricDef(name="rubric_based_final_response_quality_v1")
+        metric = MetricResult(
+            metric_name=judge.name,
+            score=0.0,
+            eval_status="FAILED",
+            per_invocation_scores=[0.0],
+            per_invocation_statuses=["FAILED"],
+            details=details,
+        )
+        [record] = _emit(conversation, index, [metric], [judge], explanation=True)
+        return record.attributes.get("gen_ai.evaluation.explanation")
+
+    def test_failing_rubrics_lead_and_every_rubric_fits(self):
+        scores = [{"rubric_id": f"r{n}", "score": 1.0, "rationale": "x" * 700} for n in range(4)]
+        scores.append({"rubric_id": "failing", "score": 0.0, "rationale": " Omits the port. "})
+        lines = self._rubric_explanation({"per_invocation": [{"rubric_scores": scores}]}).split("\n")
+        assert lines[0] == "failing: Omits the port."
+        assert [line.split(":")[0] for line in lines[1:]] == ["r0", "r1", "r2", "r3"]
+        assert all(line.endswith("\u2026") for line in lines[1:])
+        assert len("\n".join(lines)) <= emit.MAX_EXPLANATION_CHARS
+
+    def test_a_top_level_reason_wins_over_rubric_rationales(self):
+        details = {
+            "reason": "no eval set provided",
+            "per_invocation": [{"rubric_scores": [{"rubric_id": "r", "score": 0.0, "rationale": "Too long."}]}],
+        }
+        assert self._rubric_explanation(details) == "no eval set provided"
+
+    @pytest.mark.parametrize("rubric_scores", [5, "text", [None, 3]])
+    def test_malformed_rubric_scores_are_ignored(self, rubric_scores):
+        assert self._rubric_explanation({"per_invocation": [{"rubric_scores": rubric_scores}]}) is None
 
     def test_informational_values_are_labelled_informational(self):
         conversation, index = _two_turns()
@@ -303,6 +391,59 @@ class TestTurnRefs:
         [record] = [r.log_record for r in exporter.get_finished_logs()]
         assert (ref.evaluated_trace_id, ref.evaluated_span_id) == _ref(record)
         assert (ref.span_id, ref.evaluated_span_id) == (sid(anchor), sid(evaluated))
+
+
+class TestStreamedEvaluation:
+    async def test_records_are_exported_before_done(self, monkeypatch):
+        exporter = InMemoryLogRecordExporter()
+        emitter = emit.EvaluationEmitter(exporter)
+        monkeypatch.setattr(emit, "_emitter", emitter)
+        monkeypatch.setattr(emit, "get_emitter", lambda: emitter)
+
+        async def judge(evaluator_def, **_):
+            return MetricResult(metric_name=evaluator_def.name, score=1.0, eval_status="PASSED")
+
+        monkeypatch.setattr(custom_evaluators, "evaluate_custom_evaluator", judge)
+        decoded = decode_json_document(request([agent(span_id="a1"), chat(parent="a1")]), strict=True)
+        traces, _ = build_traces(decoded.spans, decoded.logs)
+        params = EvalParams(evaluators=[CodeEvaluatorDef(name="judge", path="j.py")])
+
+        async for event in stream_evaluation(Evaluation(traces=traces, params=params)):
+            if isinstance(event, Done):
+                assert len(exporter.get_finished_logs()) == 1
+                return
+        pytest.fail("the stream ended without Done")
+
+    async def test_an_unreachable_collector_delays_done_only_briefly(self, monkeypatch):
+        release = threading.Event()
+
+        class Stuck(InMemoryLogRecordExporter):
+            def export(self, batch):
+                release.wait(10)
+                return super().export(batch)
+
+        exporter = Stuck()
+        emitter = emit.EvaluationEmitter(exporter)
+        monkeypatch.setattr(emit, "_emitter", emitter)
+        monkeypatch.setattr(emit, "get_emitter", lambda: emitter)
+        monkeypatch.setattr(emit, "FLUSH_TIMEOUT_SECONDS", 0.2)
+
+        async def judge(evaluator_def, **_):
+            return MetricResult(metric_name=evaluator_def.name, score=1.0, eval_status="PASSED")
+
+        monkeypatch.setattr(custom_evaluators, "evaluate_custom_evaluator", judge)
+        decoded = decode_json_document(request([agent(span_id="a1"), chat(parent="a1")]), strict=True)
+        traces, _ = build_traces(decoded.spans, decoded.logs)
+        params = EvalParams(evaluators=[CodeEvaluatorDef(name="judge", path="j.py")])
+        try:
+            started = time.monotonic()
+            events = [e async for e in stream_evaluation(Evaluation(traces=traces, params=params))]
+            assert isinstance(events[-1], Done)
+            assert time.monotonic() - started < 2
+            assert exporter.get_finished_logs() == ()
+        finally:
+            release.set()
+            emitter.shutdown()
 
 
 class TestFailures:

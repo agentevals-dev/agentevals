@@ -13,6 +13,9 @@ AGENTEVALS_EVAL_RUN_ID: Final = "agentevals.eval.run.id"
 AGENTEVALS_EVAL_SET_ID: Final = "agentevals.eval.set.id"
 """The evaluation set, the reference set of expected conversations a result is produced against."""
 
+AGENTEVALS_EVALUATION_SCORE_THRESHOLD: Final = "agentevals.evaluation.score.threshold"
+"""The score a result must reach to pass."""
+
 AGENTEVALS_EVALUATOR_TYPE: Final = "agentevals.evaluator.type"
 """The mechanism that determines the result of a built in evaluator."""
 

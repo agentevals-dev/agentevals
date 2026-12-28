@@ -57,7 +57,7 @@ def _format_table(run_result: RunResult) -> str:
         for mr in trace_result.metric_results:
             status_icon = _status_icon(mr.eval_status)
             score_str = f"{mr.score:.4f}" if mr.score is not None else "N/A"
-            error_str = mr.error or ""
+            error_str = mr.error or _not_evaluated_reason(mr) or ""
             per_inv = (
                 ", ".join(f"{s:.4f}" if s is not None else "N/A" for s in mr.per_invocation_scores)
                 if mr.per_invocation_scores
@@ -78,7 +78,7 @@ def _format_table(run_result: RunResult) -> str:
         if rows:
             table = tabulate(
                 rows,
-                headers=["", "Metric", "Score", "Status", "Per-Invocation", "Time", "Error"],
+                headers=["", "Metric", "Score", "Status", "Per-Invocation", "Time", "Error / Reason"],
                 tablefmt="simple",
             )
             lines.append(table)
@@ -239,7 +239,9 @@ def _format_summary(run_result: RunResult) -> str:
             elif mr.score is not None:
                 lines.append(f"  {icon} {mr.metric_name}: {mr.score:.4f} ({mr.eval_status}){duration_suffix}")
             else:
-                lines.append(f"  {icon} {mr.metric_name}: N/A ({mr.eval_status}){duration_suffix}")
+                reason = _not_evaluated_reason(mr)
+                reason_suffix = f" - {reason}" if reason else ""
+                lines.append(f"  {icon} {mr.metric_name}: N/A ({mr.eval_status}){reason_suffix}{duration_suffix}")
         lines.append("")
 
     return "\n".join(lines)
@@ -269,6 +271,13 @@ def _format_metric_details(mr: MetricResult) -> str:
                     lines.append("      (none)")
 
     return "\n".join(lines)
+
+
+def _not_evaluated_reason(mr: MetricResult) -> str | None:
+    if mr.eval_status != "NOT_EVALUATED" or not mr.details:
+        return None
+    reason = mr.details.get("reason")
+    return reason if isinstance(reason, str) and reason else None
 
 
 def _status_icon(status: str) -> str:

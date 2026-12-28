@@ -35,6 +35,15 @@ attributes:
     type: string
     examples: ['run-20261217-01']
 
+  - key: agentevals.evaluation.score.threshold
+    brief: The score a result must reach to pass.
+    note: >
+      The threshold in effect for the run, which can differ between runs of one
+      evaluator. The GenAI conventions do not name one yet.
+    stability: development
+    type: double
+    examples: [0.8]
+
   - key: agentevals.evaluator.type
     brief: The mechanism that determines the result of a built in evaluator.
     stability: development
