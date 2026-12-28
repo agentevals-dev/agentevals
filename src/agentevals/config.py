@@ -46,6 +46,29 @@ MAX_RUBRIC_ID_LENGTH = 128
 
 GroupBy = Literal["auto", "trace", "conversation"]
 
+# LiteLLM providers checked to send a judge's run key and no server credential or header. A provider
+# is left out until checked: vertex_ai, for one, signs in with the server's Google credentials and
+# ignores the key.
+RUN_KEY_LITELLM_PROVIDERS = frozenset(
+    {
+        "openai",
+        "azure",
+        "azure_ai",
+        "ai21",
+        "anthropic",
+        "bedrock",
+        "cohere",
+        "databricks",
+        "deepseek",
+        "fireworks_ai",
+        "groq",
+        "mistral",
+        "ollama",
+        "ollama_chat",
+        "together_ai",
+    }
+)
+
 
 class RubricDef(BaseModel):
     """A named property for a rubric metric, without ADK-specific configuration."""
@@ -95,7 +118,7 @@ def judge_kind(model_id: str | None) -> str | None:
     except ValueError:
         return None
     if issubclass(cls, LiteLlm):
-        return "litellm"
+        return "litellm" if (model_id or "").split("/", 1)[0] in RUN_KEY_LITELLM_PROVIDERS else "unsupported"
     if issubclass(cls, ApigeeLlm):
         # Apigee calls its proxy with server credentials and ignores an injected client.
         return "unsupported"
