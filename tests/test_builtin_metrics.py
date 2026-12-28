@@ -42,7 +42,7 @@ from agentevals.loader import load_traces
 from agentevals.otel.decode import decode_json_document
 from agentevals.otel.model import build_traces
 from agentevals.runner import MetricResult
-from otel.builders import agent, chat, request, span
+from otel.builders import agent, assistant, chat, request, span
 
 
 def _invocation(
@@ -405,6 +405,20 @@ class TestContentlessTraces:
         result = await evaluate_custom_evaluator(BuiltinMetricDef(name="hallucinations_v1"), conversation, None)
         assert result.details == {"reason": NO_CONTENT_REASON}
         assert scored == []
+
+    async def test_tool_call_parts_are_not_message_text(self, scored):
+        conversation = _conversation(
+            agent(span_id="a1"),
+            chat(parent="a1", inputs=[], outputs=[assistant(tool_calls=[("call_1", "search", {})])]),
+        )
+        result = await evaluate_custom_evaluator(BuiltinMetricDef(name="hallucinations_v1"), conversation, None)
+        assert result.details == {"reason": NO_CONTENT_REASON}
+        assert scored == []
+
+    async def test_tool_use_quality_is_scored_on_tool_calls_alone(self, scored):
+        conversation = _conversation(agent(span_id="a1"), chat(parent="a1", content=False), _tool("search"))
+        await evaluate_custom_evaluator(BuiltinMetricDef(name="rubric_based_tool_use_quality_v1"), conversation, None)
+        assert scored == ["rubric_based_tool_use_quality_v1"]
 
     async def test_trajectory_is_scored_without_messages(self, scored):
         conversation = _conversation(agent(span_id="a1"), chat(parent="a1", content=False), _tool("search"))

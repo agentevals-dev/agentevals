@@ -29,7 +29,7 @@ from agentevals._protocol import (
     ToolResponseData,
 )
 from agentevals.genai.matching import ExpectedConversation, ExpectedTurn, align
-from agentevals.genai.messages import has_content, text_of
+from agentevals.genai.messages import has_text, text_of
 from agentevals.genai.model import Conversation, Turn
 
 logger = logging.getLogger(__name__)
@@ -318,13 +318,25 @@ def expected_turn_to_data(turn: ExpectedTurn) -> InvocationData:
 
 
 def _messages_captured(conversation: Conversation) -> bool:
-    """Whether any turn carries message text. Tool arguments do not count: text metrics need messages."""
+    """Whether any turn carries message text.
+
+    Only text counts: with content capture off, some instrumentations still send tool call parts
+    (name and id) in the messages, and tool arguments can survive on tool spans.
+    """
     return any(
-        has_content(turn.user_input)
-        or has_content(turn.final_output)
-        or any(has_content(c.input_messages) or has_content(c.output_messages) for c in turn.llm_calls)
+        has_text(turn.user_input)
+        or has_text(turn.final_output)
+        or any(has_text(c.input_messages) or has_text(c.output_messages) for c in turn.llm_calls)
         for turn in conversation.turns
     )
+
+
+def _content_missing(metric_name: str, conversation: Conversation) -> bool:
+    from .builtin_metrics import METRICS_GRADED_ON_TOOL_CALLS, METRICS_NEEDING_CONTENT
+
+    if metric_name not in METRICS_NEEDING_CONTENT or _messages_captured(conversation):
+        return False
+    return not (metric_name in METRICS_GRADED_ON_TOOL_CALLS and any(t.tool_calls for t in conversation.turns))
 
 
 def _status_of(result: EvalResult, threshold: float) -> str:
@@ -361,9 +373,9 @@ async def evaluate_custom_evaluator(
             model_call_events,
             to_adk_invocations,
         )
-        from .builtin_metrics import METRICS_NEEDING_CONTENT, NO_CONTENT_REASON, evaluate_builtin_metric
+        from .builtin_metrics import NO_CONTENT_REASON, evaluate_builtin_metric
 
-        if evaluator_def.name in METRICS_NEEDING_CONTENT and not _messages_captured(actual):
+        if _content_missing(evaluator_def.name, actual):
             return MetricResult(
                 metric_name=evaluator_def.name,
                 eval_status="NOT_EVALUATED",

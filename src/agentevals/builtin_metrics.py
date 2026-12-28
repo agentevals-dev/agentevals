@@ -74,6 +74,10 @@ METRICS_NEEDING_GCP = {
 # an empty answer and fail.
 METRICS_NEEDING_CONTENT = frozenset({*METRICS_NEEDING_LLM, *METRICS_NEEDING_GCP, "response_match_score"})
 
+# Their judge also sees the tool calls, and a rubric can be about the calls alone ("calls the
+# geocoding tool"), so they are skipped only when a trace has neither message text nor tool calls.
+METRICS_GRADED_ON_TOOL_CALLS = frozenset({"rubric_based_tool_use_quality_v1"})
+
 NO_CONTENT_REASON = "the traces carry no message content; capture message content to score this metric"
 
 DEFAULT_THRESHOLD = 0.5
