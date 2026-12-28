@@ -9,7 +9,7 @@ description = "Standalone framework to evaluate agent correctness based on porta
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "google-adk[eval]>=2.15.0,<3",
+    "google-adk[eval]>=2.16.0,<3",
     # ADK's AnthropicLlm, for a bare claude-* judge with a run key. Below 1.0, an explicit
     # api_key still sends ANTHROPIC_AUTH_TOKEN from env, so keep the tested major.
     "anthropic>=2.0,<3",

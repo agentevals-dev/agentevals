@@ -174,11 +174,14 @@ evaluators:
 
 An OpenAI id reads like a chat model, so it needs `judge_kind: decision`. On the command line, use `--judge-model`, `--judge-kind` and `--explain-failures-with`. With `credential_ref`, the decision model uses the run's key, and `judge_base_url` applies as for an LLM judge.
 
+The decision model sees the same turn an LLM judge does: the user message, tool calls with their results, the tool list and, for the final response metric, the agent's instructions and the final response. Scores combine the same way as with an LLM judge: the metric score is the mean of every rubric score across the scored invocations.
+
 How results differ from an LLM judge:
 
 * Each rubric scores 1 when the probability is 0.5 or more, else 0. Each rubric entry in `details` adds `probability`, and `confidence` when the model reports one.
-* `rationale` is empty. With `explain_failures_with`, one LLM call per invocation explains the rubrics that scored 0, and the entry adds `rationale_by`. `explainer_disagrees` is true when that LLM judge found the rubric met. The score stays the decision model's. The explaining judge uses its provider's key from the environment, never `credential_ref`.
-* A rubric the model refuses to answer has `refused: true` and no score, and the metric is `NOT_EVALUATED`, with `details.reason`. Refusals are rare. A rubric the turn cannot answer usually scores 0.
+* `rationale` is empty. With `explain_failures_with`, one LLM call per invocation explains the rubrics that scored 0, and the entry adds `rationale_by`. `explainer_disagrees` is true when that LLM judge found the rubric met. The score stays the decision model's. The explaining judge uses its provider's key from the environment, never `credential_ref`. Rubrics it could not explain are counted in `details.warnings`.
+* An invocation is `NOT_EVALUATED` when the model refuses a rubric, which then has `refused: true` and no score, or when its call fails, with the error in that invocation's `error`. The other invocations are still scored, and `details.warnings` names the ones left out. Gemini calls are retried on rate limits, timeouts and server errors. A turn longer than the model's input limit (262,144 tokens for `gemini-decision-2`) fails.
+* A rubric the turn cannot answer usually scores 0. Refusals are rare.
 * A wrong answer can come with a high probability, so a low probability is not a reliable sign of an error.
 
 ### `type: code` (local scripts)

@@ -726,16 +726,19 @@ async def evaluate_builtin_metric(
         if decision_backend:
             # The ADK evaluator only selects rubrics here, so it gets the default judge, which it never calls.
             eval_metric = build_eval_metric(metric_name, None, threshold, rubrics=rubrics)
+            # Both load ADK modules on first use, which takes long enough to stall the event loop.
+            rubric_evaluator = await asyncio.to_thread(get_evaluator, eval_metric)
             # A run's base URL is honored only with its key, so an environment key never goes to a configured host.
-            classifier = build_classifier(
-                *decision_backend, api_key=api_key, base_url=judge_base_url if api_key else None
+            classifier = await asyncio.to_thread(
+                build_classifier, *decision_backend, api_key=api_key, base_url=judge_base_url if api_key else None
             )
             decision_judge = DecisionRubricEvaluator(
-                get_evaluator(eval_metric),
+                rubric_evaluator,
                 classifier,
                 metric_name=metric_name,
                 threshold=eval_metric.threshold,
                 explain_with=explain_failures_with,
+                retry=decision_backend[0] == "gemini",
             )
             evaluator = decision_judge
         else:
@@ -775,11 +778,11 @@ async def evaluate_builtin_metric(
                 details["judge"] = {"kind": "decision", "model": judge_model}
                 if explain_failures_with:
                     details["judge"]["explain_failures_with"] = explain_failures_with
-                if "reason" in decision_judge.notes:
-                    details["reason"] = decision_judge.notes["reason"]
-            notes_warnings = decision_judge.notes.get("warnings", []) if decision_judge else []
-            if rubric_warnings or notes_warnings or "warnings" in details:
-                details["warnings"] = [*rubric_warnings, *details.get("warnings", []), *notes_warnings]
+                for index, error in decision_judge.errors.items():
+                    details["per_invocation"][index]["error"] = error
+            judge_warnings = decision_judge.warnings if decision_judge else []
+            if rubric_warnings or judge_warnings or "warnings" in details:
+                details["warnings"] = [*rubric_warnings, *details.get("warnings", []), *judge_warnings]
 
         return MetricResult(
             metric_name=metric_name,

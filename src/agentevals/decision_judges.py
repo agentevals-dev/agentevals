@@ -3,6 +3,9 @@
 A decision model returns typed answers instead of generated text, so a verdict costs one short call
 and comes with no rationale. ``explain_failures_with`` names an LLM judge that explains only the
 rubrics the decision model failed.
+
+Results follow ADK's LLM judge: a turn whose call fails or whose answers are incomplete is
+NOT_EVALUATED and left out of the overall score, and the overall score averages every rubric score.
 """
 
 from __future__ import annotations
@@ -40,8 +43,14 @@ SUPPORTED_FORMS = (
 )
 
 MAX_CONCURRENT_CALLS = 8
+MAX_ERROR_CHARS = 500
 
-# Wording the evaluation in decision_model_judges_eval_202612.md was run with.
+# ADK's Gemini classifier does not retry, while ADK retries its LLM judges on these statuses. The
+# OpenAI SDK and the TypeSafe classifier retry on their own. A 400, such as a turn over the model's
+# input limit, fails the same way every time.
+RETRY_DELAYS = (1.0, 4.0)
+_RETRYABLE_STATUS = re.compile(r"request failed with (408|429|500|502|503|504|529)\b")
+
 _QUESTION = "Is this statement about the agent's turn true? {text}"
 
 
@@ -79,12 +88,28 @@ def build_classifier(provider: str, model: str, api_key: str | None = None, base
     if provider == "openai":
         from google.adk.integrations.openai import OpenAIDecisionsClassifier
 
+        if api_key:
+            from openai import AsyncOpenAI
+
+            from .builtin_metrics import _run_key_openai_client
+
+            # Built here so a run key's client drops the server's own headers, organization and project.
+            client = _run_key_openai_client(AsyncOpenAI(api_key=api_key, base_url=base_url or None))
+            return OpenAIDecisionsClassifier(model=model, client=client)
         return OpenAIDecisionsClassifier(**kwargs)
     if provider == "typesafe":
         from google.adk.integrations.typesafe import TypesafeClassifier
 
         return TypesafeClassifier(**kwargs)
     raise ValueError(f"unknown decision model provider '{provider}'")
+
+
+def is_retryable(exc: BaseException) -> bool:
+    import httpx
+
+    if isinstance(exc, (httpx.TimeoutException, httpx.TransportError, TimeoutError)):
+        return True
+    return isinstance(exc, RuntimeError) and bool(_RETRYABLE_STATUS.search(str(exc)))
 
 
 class DecisionRubricScore(RubricScore):
@@ -116,11 +141,31 @@ def _json_or_text(text: str) -> Any:
         return text
 
 
+def _error_text(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
+
+
+def _agent_name(inv: Invocation) -> str | None:
+    """The agent whose instructions ADK's final response judge reads."""
+    from google.adk.evaluation.eval_case import InvocationEvents
+
+    events = inv.intermediate_data
+    if isinstance(events, InvocationEvents) and events.invocation_events:
+        return events.invocation_events[0].author
+    if inv.app_details and inv.app_details.agent_details:
+        return next(iter(inv.app_details.agent_details))
+    return None
+
+
 class DecisionRubricEvaluator:
     """Judges a rubric metric's invocations with a decision model.
 
-    Rubric selection (eval config, eval case and invocation rubrics) comes from the ADK evaluator of
-    the same metric, so a decision judge sees exactly the rubrics an LLM judge would.
+    Rubric selection (eval config, eval case and invocation rubrics), the turn content sent and the
+    overall score follow the ADK evaluator of the same metric, so a decision judge sees what an LLM
+    judge would and its score aggregates the same way.
+
+    ``errors`` maps the index of each turn whose call failed to the error, and ``warnings`` lists
+    what the result should say about refusals, failed calls and missing explanations.
     """
 
     def __init__(
@@ -131,14 +176,16 @@ class DecisionRubricEvaluator:
         metric_name: str,
         threshold: float,
         explain_with: str | None = None,
+        retry: bool = False,
     ):
         self._rubrics = rubric_evaluator
         self._classifier = classifier
         self._metric_name = metric_name
-        self._kind = DECISION_METRICS[metric_name]
         self._threshold = threshold
         self._explain_with = explain_with
-        self.notes: dict[str, Any] = {}
+        self._retry_delays = RETRY_DELAYS if retry else ()
+        self.errors: dict[int, str] = {}
+        self.warnings: list[str] = []
 
     async def evaluate_invocations(
         self,
@@ -150,58 +197,82 @@ class DecisionRubricEvaluator:
         for inv in actual_invocations:
             self._rubrics.create_effective_rubrics_list(inv.rubrics)
             plans.append((inv, list(self._rubrics.get_effective_rubrics_list())))
-        results = await _bounded(self._judge(inv, rubrics) for inv, rubrics in plans)
+        results = await _bounded(self._judge(i, inv, rubrics) for i, (inv, rubrics) in enumerate(plans))
         if self._explain_with:
             await self._explain(plans, results)
         return self._aggregate(results)
 
     def _state(self, inv: Invocation) -> dict[str, Any]:
+        """The turn as ADK's LLM judge of the same metric is shown it, as JSON."""
         from google.adk.evaluation.llm_as_judge_utils import (
+            get_grounding_metadata_as_json_str,
             get_text_from_content,
             get_tool_calls_and_responses_as_json_str,
             get_tool_declarations_as_json_str,
         )
 
-        state: dict[str, Any] = {"user_request": get_text_from_content(inv.user_content) or ""}
-        state["tool_calls"] = _json_or_text(get_tool_calls_and_responses_as_json_str(inv.intermediate_data))
-        if self._kind == "tool" and inv.app_details:
+        final = DECISION_METRICS[self._metric_name] == "final"
+        state: dict[str, Any] = {}
+        if final and inv.app_details and (agent := _agent_name(inv)):
+            if instructions := inv.app_details.get_developer_instructions(agent_name=agent):
+                state["agent_instructions"] = instructions
+        if inv.app_details:
             state["tool_declarations"] = _json_or_text(get_tool_declarations_as_json_str(inv.app_details))
-        if self._kind == "final":
+        state["user_request"] = get_text_from_content(inv.user_content) or ""
+        state["tool_calls"] = _json_or_text(get_tool_calls_and_responses_as_json_str(inv.intermediate_data))
+        if final:
+            # ADK writes a placeholder sentence when there is none, which only an LLM prompt needs.
+            grounding = _json_or_text(get_grounding_metadata_as_json_str(inv.intermediate_data))
+            if not isinstance(grounding, str):
+                state["grounding_metadata"] = grounding
             state["final_response"] = get_text_from_content(inv) or ""
         return state
 
-    async def _judge(self, inv: Invocation, rubrics: list[Rubric]) -> PerInvocationResult:
+    async def _classify(self, state: dict[str, Any], questions: dict[str, Any]) -> Any:
+        for delay in (*self._retry_delays, None):
+            try:
+                return await self._classifier.classify(input=state, questions=questions)
+            except Exception as exc:
+                if delay is None or not is_retryable(exc):
+                    raise
+                logger.info("decision model call failed, retrying in %.0fs: %s", delay, exc)
+                await asyncio.sleep(delay)
+        raise AssertionError("unreachable")
+
+    async def _judge(self, index: int, inv: Invocation, rubrics: list[Rubric]) -> PerInvocationResult:
         from google.adk.evaluation.evaluator import PerInvocationResult
-        from google.adk.evaluation.llm_as_judge_utils import get_eval_status
+        from google.adk.evaluation.llm_as_judge_utils import get_average_rubric_score, get_eval_status
         from google.adk.labs.classifiers import Binary
 
+        not_evaluated = PerInvocationResult(actual_invocation=inv, eval_status=EvalStatus.NOT_EVALUATED)
         if not rubrics:
-            return PerInvocationResult(actual_invocation=inv, eval_status=EvalStatus.NOT_EVALUATED)
+            return not_evaluated
         # Positional keys: rubric ids may hold characters a decision API does not take as question names.
         questions = {
             f"q{i}": Binary(instructions=_QUESTION.format(text=r.rubric_content.text_property))
             for i, r in enumerate(rubrics)
         }
-        response = await self._classifier.classify(input=self._state(inv), questions=questions)
-        scores: list[RubricScore] = []
-        for i, rubric in enumerate(rubrics):
-            answer = response.answers.get(f"q{i}")
-            if answer is None or answer.type == "refusal":
-                scores.append(DecisionRubricScore(rubric_id=rubric.rubric_id, refused=True))
-                continue
-            scores.append(
-                DecisionRubricScore(
-                    rubric_id=rubric.rubric_id,
-                    score=1.0 if answer.probability >= 0.5 else 0.0,
-                    probability=answer.probability,
-                    confidence=answer.confidence,
-                )
+        try:
+            response = await self._classify(self._state(inv), questions)
+            answers = [response.answers[f"q{i}"] for i in range(len(rubrics))]
+        except Exception as exc:
+            logger.warning("decision model call for invocation %d failed: %s", index, exc)
+            self.errors[index] = _error_text(exc)
+            return not_evaluated
+        scores = [
+            DecisionRubricScore(rubric_id=rubric.rubric_id, refused=True)
+            if answer.type == "refusal"
+            else DecisionRubricScore(
+                rubric_id=rubric.rubric_id,
+                score=1.0 if answer.probability >= 0.5 else 0.0,
+                probability=answer.probability,
+                confidence=answer.confidence,
             )
-        if any(s.score is None for s in scores):
-            return PerInvocationResult(
-                actual_invocation=inv, rubric_scores=scores, eval_status=EvalStatus.NOT_EVALUATED
-            )
-        score = sum(s.score for s in scores) / len(scores)
+            for rubric, answer in zip(rubrics, answers, strict=True)
+        ]
+        if any(s.refused for s in scores):
+            return not_evaluated.model_copy(update={"rubric_scores": scores})
+        score = get_average_rubric_score(scores)
         return PerInvocationResult(
             actual_invocation=inv,
             score=score,
@@ -224,7 +295,8 @@ class DecisionRubricEvaluator:
                 judge_model_options=JudgeModelOptions(judge_model=self._explain_with, num_samples=1),
                 rubrics=failed,
             )
-            explainer = get_evaluator(EvalMetric(metric_name=self._metric_name, criterion=criterion))
+            metric = EvalMetric(metric_name=self._metric_name, criterion=criterion)
+            explainer = await asyncio.to_thread(get_evaluator, metric)
             explained = await explainer.evaluate_invocations([inv.model_copy(update={"rubrics": None})])
             per = explained.per_invocation_results[0] if explained.per_invocation_results else None
             by_id = {s.rubric_id: s for s in (per.rubric_scores or [])} if per else {}
@@ -240,38 +312,29 @@ class DecisionRubricEvaluator:
             (explain_one(inv, rubrics, result) for (inv, rubrics), result in zip(plans, results, strict=True)),
             return_exceptions=True,
         )
-        errors = [o for o in outcomes if isinstance(o, BaseException)]
-        if errors:
-            logger.warning("explaining failed rubrics with %s failed: %s", self._explain_with, errors[0])
-            self.notes.setdefault("warnings", []).append(
-                f"could not explain failed rubrics with {self._explain_with}: {errors[0]}"
+        # ADK's judge catches its own errors and returns no rationale, so a missing rationale is the signal.
+        failed = [s for r in results for s in r.rubric_scores or [] if s.score == 0.0]
+        unexplained = sum(1 for s in failed if not s.rationale)
+        if unexplained:
+            errors = [o for o in outcomes if isinstance(o, BaseException)]
+            cause = f": {_error_text(errors[0])}" if errors else ", check that its API key is set"
+            self.warnings.append(
+                f"{self._explain_with} explained {len(failed) - unexplained} of {len(failed)} failed rubrics{cause}"
             )
 
     def _aggregate(self, results: list[PerInvocationResult]) -> EvaluationResult:
-        from google.adk.evaluation.evaluator import EvaluationResult
-        from google.adk.evaluation.llm_as_judge_utils import get_eval_status
-
-        all_scores = [s for r in results for s in r.rubric_scores or []]
-        refused = sum(1 for s in all_scores if getattr(s, "refused", False))
-        by_id: dict[str, list[float]] = {}
-        for s in all_scores:
-            if s.score is not None:
-                by_id.setdefault(s.rubric_id, []).append(s.score)
-        overall_rubrics = [RubricScore(rubric_id=rid, score=sum(v) / len(v)) for rid, v in by_id.items()]
+        # Like ADK's LLM judge, a turn that is not scored adds no rubric scores to the overall score.
+        scored_only = [
+            r if r.eval_status != EvalStatus.NOT_EVALUATED else r.model_copy(update={"rubric_scores": None})
+            for r in results
+        ]
+        summary = self._rubrics.aggregate_invocation_results(scored_only)
+        refused = [i for i, r in enumerate(results) if any(getattr(s, "refused", False) for s in r.rubric_scores or [])]
         if refused:
-            self.notes["reason"] = f"decision model refused {refused} of {len(all_scores)} rubrics"
-            return EvaluationResult(
-                overall_eval_status=EvalStatus.NOT_EVALUATED,
-                per_invocation_results=results,
-                overall_rubric_scores=overall_rubrics,
+            self.warnings.append(f"decision model refused to answer on invocations {refused}, which are not evaluated")
+        if self.errors:
+            first = next(iter(self.errors.values()))
+            self.warnings.append(
+                f"decision model call failed on invocations {sorted(self.errors)}, which are not evaluated: {first}"
             )
-        judged = [r.score for r in results if r.score is not None]
-        if not judged:
-            return EvaluationResult(overall_eval_status=EvalStatus.NOT_EVALUATED, per_invocation_results=results)
-        overall = sum(judged) / len(judged)
-        return EvaluationResult(
-            overall_score=overall,
-            overall_eval_status=get_eval_status(overall, self._threshold),
-            per_invocation_results=results,
-            overall_rubric_scores=overall_rubrics,
-        )
+        return summary.model_copy(update={"per_invocation_results": results})
