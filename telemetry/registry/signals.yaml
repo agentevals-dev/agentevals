@@ -84,7 +84,8 @@ event_refinements:
         note: >
           Off unless `AGENTEVALS_EVALUATION_EVENTS_EXPLANATION` is true. A rubric
           metric gives the judge's rationales for the turn, one `rubric_id: rationale`
-          line each. At most 2048 characters.
+          line each, lowest score first; long lines are cut so every rubric fits.
+          At most 2048 characters.
       - ref: error.type
         requirement_level:
           conditionally_required: The evaluator failed.

@@ -147,23 +147,42 @@ def _threshold(evaluator: EvaluatorDef | None) -> float | None:
 
 
 def _explanation(metric: MetricResult, index: int | None = None) -> str | None:
-    """The judge's rubric rationales for the turn at ``index``, else the metric's own explanation."""
-    details = metric.details or {}
-    per_invocation = details.get("per_invocation")
-    if index is not None and isinstance(per_invocation, list) and index < len(per_invocation):
-        scores = per_invocation[index].get("rubric_scores") if isinstance(per_invocation[index], Mapping) else None
-        lines = [
-            f"{s.get('rubric_id')}: {s['rationale']}"
-            for s in scores or ()
-            if isinstance(s, Mapping) and isinstance(s.get("rationale"), str) and s["rationale"]
-        ]
-        if lines:
-            return "\n".join(lines)[:MAX_EXPLANATION_CHARS]
+    """The metric's own explanation, else the judge's rubric rationales for the turn at ``index``."""
+    details = metric.details if isinstance(metric.details, Mapping) else {}
     for key in ("explanation", "rationale", "reason"):
         value = details.get(key)
-        if isinstance(value, str) and value:
-            return value[:MAX_EXPLANATION_CHARS]
-    return None
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:MAX_EXPLANATION_CHARS]
+    per_invocation = details.get("per_invocation")
+    if index is None or not isinstance(per_invocation, list) or index >= len(per_invocation):
+        return None
+    turn = per_invocation[index]
+    return _rubric_rationales(turn.get("rubric_scores") if isinstance(turn, Mapping) else None)
+
+
+def _rubric_rationales(scores: Any) -> str | None:
+    """One ``rubric_id: rationale`` line per rubric, lowest score first, all within the limit.
+
+    Lowest first so a ``fail`` leads with the rubrics that failed. The limit is shared: short lines
+    stay whole, long ones split what is left and end in an ellipsis, so every rubric shows.
+    """
+    if not isinstance(scores, list):
+        return None
+    rated = [
+        (s.get("score") if isinstance(s.get("score"), (int, float)) else float("inf"), s.get("rubric_id"), text)
+        for s in scores
+        if isinstance(s, Mapping) and isinstance(s.get("rationale"), str) and (text := s["rationale"].strip())
+    ]
+    if not rated:
+        return None
+    lines = [f"{rubric_id}: {text}" for _, rubric_id, text in sorted(rated, key=lambda r: r[0])]
+    budget = MAX_EXPLANATION_CHARS - (len(lines) - 1)
+    for placed, i in enumerate(sorted(range(len(lines)), key=lambda i: len(lines[i]))):
+        share = max(budget // (len(lines) - placed), 1)
+        if len(lines[i]) > share:
+            lines[i] = lines[i][: share - 1] + "\u2026"
+        budget -= len(lines[i])
+    return "\n".join(lines)
 
 
 def evaluated_span(turn: Turn) -> tuple[str, str]:

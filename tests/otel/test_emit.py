@@ -209,6 +209,40 @@ class TestRecords:
             "concise: Too long.\npolite: Greets the user.",
         ]
 
+    def _rubric_explanation(self, details: dict) -> str | None:
+        conversation, index = _two_turns()
+        judge = BuiltinMetricDef(name="rubric_based_final_response_quality_v1")
+        metric = MetricResult(
+            metric_name=judge.name,
+            score=0.0,
+            eval_status="FAILED",
+            per_invocation_scores=[0.0],
+            per_invocation_statuses=["FAILED"],
+            details=details,
+        )
+        [record] = _emit(conversation, index, [metric], [judge], explanation=True)
+        return record.attributes.get("gen_ai.evaluation.explanation")
+
+    def test_failing_rubrics_lead_and_every_rubric_fits(self):
+        scores = [{"rubric_id": f"r{n}", "score": 1.0, "rationale": "x" * 700} for n in range(4)]
+        scores.append({"rubric_id": "failing", "score": 0.0, "rationale": " Omits the port. "})
+        lines = self._rubric_explanation({"per_invocation": [{"rubric_scores": scores}]}).split("\n")
+        assert lines[0] == "failing: Omits the port."
+        assert [line.split(":")[0] for line in lines[1:]] == ["r0", "r1", "r2", "r3"]
+        assert all(line.endswith("\u2026") for line in lines[1:])
+        assert len("\n".join(lines)) <= emit.MAX_EXPLANATION_CHARS
+
+    def test_a_top_level_reason_wins_over_rubric_rationales(self):
+        details = {
+            "reason": "no eval set provided",
+            "per_invocation": [{"rubric_scores": [{"rubric_id": "r", "score": 0.0, "rationale": "Too long."}]}],
+        }
+        assert self._rubric_explanation(details) == "no eval set provided"
+
+    @pytest.mark.parametrize("rubric_scores", [5, "text", [None, 3]])
+    def test_malformed_rubric_scores_are_ignored(self, rubric_scores):
+        assert self._rubric_explanation({"per_invocation": [{"rubric_scores": rubric_scores}]}) is None
+
     def test_informational_values_are_labelled_informational(self):
         conversation, index = _two_turns()
         evaluator = BuiltinMetricDef(name="token_usage_v1")
