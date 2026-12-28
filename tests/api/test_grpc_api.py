@@ -6,6 +6,7 @@ import asyncio
 import base64
 import copy
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -393,6 +394,16 @@ class TestEvaluation:
             response.rubric_limits.max_text_length,
             response.rubric_limits.max_id_length,
         ) == (MAX_RUBRICS_PER_INVOCATION, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRIC_ID_LENGTH)
+
+    async def test_list_metrics_runs_the_catalog_off_the_event_loop(self, channel, monkeypatch):
+        threads = []
+        monkeypatch.setattr(
+            services, "metric_catalog", lambda: threads.append(threading.get_ident()) or metric_catalog()
+        )
+
+        await evaluation_pb2_grpc.EvaluationServiceStub(channel).ListMetrics(evaluation_pb2.ListMetricsRequest())
+
+        assert threads and threads[0] != threading.get_ident()
 
     async def test_validate_eval_params_returns_the_ids_it_assigns(self, channel):
         builtin = evaluation_pb2.BuiltinEvaluator(
