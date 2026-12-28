@@ -177,8 +177,9 @@ class EvaluationServicer(evaluation_pb2_grpc.EvaluationServiceServicer):
 
     @rpc()
     async def ListMetrics(self, request, context):  # noqa: N802
+        catalog = await asyncio.to_thread(metric_catalog)
         return evaluation_pb2.ListMetricsResponse(
-            metrics=[evaluation_pb2.Metric(**dataclasses.asdict(m)) for m in metric_catalog()],
+            metrics=[evaluation_pb2.Metric(**dataclasses.asdict(m)) for m in catalog],
             rubric_limits=evaluation_pb2.RubricLimits(
                 max_rubrics=MAX_RUBRICS_PER_INVOCATION,
                 max_text_length=MAX_RUBRIC_TEXT_LENGTH,

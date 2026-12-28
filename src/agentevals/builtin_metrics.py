@@ -701,7 +701,7 @@ async def evaluate_builtin_metric(
 
     try:
         eval_metric = build_eval_metric(metric_name, judge_model, threshold, rubrics=rubrics, match_type=match_type)
-        evaluator: Evaluator = get_evaluator(eval_metric)
+        evaluator: Evaluator = await asyncio.to_thread(get_evaluator, eval_metric)
 
         if credential_ref:
             api_key = get_resolved_credential(credential_ref)

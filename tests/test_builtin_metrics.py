@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from collections.abc import AsyncGenerator
 
 import pytest
@@ -309,6 +310,20 @@ async def test_every_prebuilt_metric_receives_invocation_events(monkeypatch, met
     for inv in [*recorder.actual, *recorder.expected]:
         assert isinstance(inv.intermediate_data, InvocationEvents)
         assert inv.app_details is not None
+
+
+async def test_evaluator_is_resolved_off_the_event_loop(monkeypatch):
+    threads = []
+    recorder = _RecordingEvaluator()
+    monkeypatch.setattr(
+        builtin_metrics, "get_evaluator", lambda _metric: threads.append(threading.get_ident()) or recorder
+    )
+    actual = _invocation([("a", "1")], [("a", "1", "A")])
+
+    result = await evaluate_builtin_metric("tool_trajectory_avg_score", [actual], [actual], None, 0.5)
+
+    assert result.error is None
+    assert threads and threads[0] != threading.get_ident()
 
 
 class _ToolUseFakeJudge(BaseLlm):

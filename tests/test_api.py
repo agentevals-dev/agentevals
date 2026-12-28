@@ -13,6 +13,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import urllib.parse
 import zipfile
 from datetime import UTC, datetime
@@ -22,6 +23,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from agentevals.api import routes
 from agentevals.api.debug_routes import debug_router
 from agentevals.api.models import (
     CamelModel,
@@ -474,6 +476,15 @@ class TestMetricsEndpoint:
             assert "requiresEvalSet" in m
             assert "requiresRubrics" in m
             assert "informational" in m
+
+    async def test_metrics_catalog_runs_off_the_event_loop(self, monkeypatch):
+        threads = []
+        real = routes.metric_catalog
+        monkeypatch.setattr(routes, "metric_catalog", lambda: threads.append(threading.get_ident()) or real())
+
+        await routes.list_metrics()
+
+        assert threads and threads[0] != threading.get_ident()
 
 
 # ---------------------------------------------------------------------------

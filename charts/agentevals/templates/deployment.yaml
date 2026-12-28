@@ -151,6 +151,10 @@ spec:
             {{- end }}
             {{- toYaml $sc | nindent 12 }}
           {{- /* In grpcApi.only mode /api/health listens on 127.0.0.1, out of the kubelet's reach. */}}
+          {{- if .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml .Values.startupProbe | nindent 12 }}
+          {{- else }}
           startupProbe:
             {{- if .Values.grpcApi.only }}
             grpc:
@@ -163,6 +167,11 @@ spec:
             failureThreshold: 60
             periodSeconds: 10
             timeoutSeconds: 5
+          {{- end }}
+          {{- if .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml .Values.readinessProbe | nindent 12 }}
+          {{- else }}
           readinessProbe:
             {{- if and .Values.grpcApi.enabled (or .Values.grpcApi.only .Values.grpcApi.grpcReadinessProbe) }}
             grpc:
@@ -174,6 +183,11 @@ spec:
             {{- end }}
             initialDelaySeconds: 5
             periodSeconds: 10
+          {{- end }}
+          {{- if .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml .Values.livenessProbe | nindent 12 }}
+          {{- else }}
           livenessProbe:
             {{- if .Values.grpcApi.only }}
             grpc:
@@ -185,6 +199,7 @@ spec:
             {{- end }}
             initialDelaySeconds: 15
             periodSeconds: 20
+          {{- end }}
           {{- if or .Values.ephemeralVolume.enabled .Values.extraVolumeMounts }}
           volumeMounts:
             {{- if .Values.ephemeralVolume.enabled }}
