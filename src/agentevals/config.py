@@ -46,9 +46,7 @@ MAX_RUBRIC_ID_LENGTH = 128
 
 GroupBy = Literal["auto", "trace", "conversation"]
 
-# LiteLLM providers checked to send a judge's run key and no server credential or header. A provider
-# is left out until checked: vertex_ai, for one, signs in with the server's Google credentials and
-# ignores the key.
+# LiteLLM providers checked to use only a judge's run key. A provider is left out until checked.
 RUN_KEY_LITELLM_PROVIDERS = frozenset(
     {
         "openai",

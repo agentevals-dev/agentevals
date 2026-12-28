@@ -536,7 +536,7 @@ def _without_server_headers(client: Any) -> Any:
     return client
 
 
-# LiteLLM serves these providers through an OpenAI SDK client, which reads the server's OPENAI_* settings.
+# LiteLLM serves these providers through an OpenAI SDK client, which agentevals builds itself.
 _OPENAI_SDK_LITELLM_PROVIDERS = frozenset({"openai", "azure", "ai21"})
 
 _ALWAYS_UNSET = property(lambda self: None, lambda self, value: None)
