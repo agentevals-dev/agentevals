@@ -42,6 +42,7 @@ from agentevals.genai.extract import extract_conversation
 from agentevals.loader import load_traces
 from agentevals.otel.decode import decode_json_document
 from agentevals.otel.model import build_traces
+from agentevals.resolvers import reset_resolved_credentials, set_resolved_credentials
 from agentevals.runner import MetricResult
 from otel.builders import agent, assistant, chat, request, span
 
@@ -324,6 +325,32 @@ async def test_evaluator_is_resolved_off_the_event_loop(monkeypatch):
 
     assert result.error is None
     assert threads and threads[0] != threading.get_ident()
+
+
+async def test_run_key_judge_and_litellm_are_set_up_off_the_event_loop(monkeypatch):
+    from google.adk.models import lite_llm
+
+    threads = {}
+    recorder = _RecordingEvaluator()
+    recorder._judge_model = lite_llm.LiteLlm(model="openai/gpt-4o")
+    monkeypatch.setattr(builtin_metrics, "get_evaluator", lambda _metric: recorder)
+    monkeypatch.setattr(
+        builtin_metrics, "_inject_judge_credential", lambda *_args: threads.setdefault("inject", threading.get_ident())
+    )
+    monkeypatch.setattr(
+        lite_llm, "_ensure_litellm_imported", lambda: threads.setdefault("litellm", threading.get_ident())
+    )
+    token = set_resolved_credentials({"judge": "run-key"})
+    try:
+        result = await evaluate_builtin_metric(
+            "hallucinations_v1", [_invocation([("a", "1")], [])], None, "openai/gpt-4o", 0.5, credential_ref="judge"
+        )
+    finally:
+        reset_resolved_credentials(token)
+
+    assert result.error is None
+    assert set(threads) == {"inject", "litellm"}
+    assert threading.get_ident() not in threads.values()
 
 
 class _ToolUseFakeJudge(BaseLlm):

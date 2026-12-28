@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -527,6 +528,29 @@ def get_evaluator(eval_metric: EvalMetric) -> Evaluator:
     return DEFAULT_METRIC_EVALUATOR_REGISTRY.get_evaluator(eval_metric)
 
 
+def _prepare_evaluator(
+    eval_metric: EvalMetric, api_key: str | None, base_url: str | None, api_version: str | None
+) -> Evaluator:
+    """Build the evaluator and its judge. The first call imports ADK's registry and the judge's SDK,
+    which takes seconds, so callers on the event loop run this in a thread."""
+    evaluator = get_evaluator(eval_metric)
+    if api_key:
+        _inject_judge_credential(evaluator, api_key, base_url, api_version)
+    _import_litellm_for_judge(evaluator)
+    return evaluator
+
+
+def _import_litellm_for_judge(evaluator: Evaluator) -> None:
+    """ADK imports LiteLLM inside the first judge call, on the event loop. Import it here instead."""
+    lite_llm = sys.modules.get("google.adk.models.lite_llm")
+    if lite_llm is None or not isinstance(getattr(evaluator, "_judge_model", None), lite_llm.LiteLlm):
+        return
+    # Private ADK function; if a release drops it, the judge still imports LiteLLM on first use.
+    ensure_imported = getattr(lite_llm, "_ensure_litellm_imported", None)
+    if ensure_imported is not None:
+        ensure_imported()
+
+
 def _without_server_headers(client: Any) -> Any:
     """Drops the headers the SDK read from the server's *_CUSTOM_HEADERS env, which can hold the server's keys.
     A copy() or with_options() reads the env again, also OPENAI_ORG_ID and OPENAI_PROJECT_ID."""
@@ -701,8 +725,8 @@ async def evaluate_builtin_metric(
 
     try:
         eval_metric = build_eval_metric(metric_name, judge_model, threshold, rubrics=rubrics, match_type=match_type)
-        evaluator: Evaluator = await asyncio.to_thread(get_evaluator, eval_metric)
 
+        api_key = None
         if credential_ref:
             api_key = get_resolved_credential(credential_ref)
             if not api_key:
@@ -713,7 +737,9 @@ async def evaluate_builtin_metric(
                         f"which is missing or empty in the run's credentialRefs."
                     ),
                 )
-            _inject_judge_credential(evaluator, api_key, judge_base_url, judge_api_version)
+        evaluator: Evaluator = await asyncio.to_thread(
+            _prepare_evaluator, eval_metric, api_key, judge_base_url, judge_api_version
+        )
 
         calls = model_calls or [[] for _ in actual_invocations]
         actual_invocations = _enrich_app_details(
