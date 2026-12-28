@@ -272,9 +272,9 @@ class LiveManager:
         document = encode_traces(self.session_traces(session_id))
         stamp = {"key": SESSION_NAME, "value": {"stringValue": session_id}}
         for group in (*document.get("resourceSpans", []), *document.get("resourceLogs", [])):
-            attrs = group.setdefault("resource", {}).setdefault("attributes", [])
-            if not any(a.get("key") == SESSION_NAME for a in attrs):
-                attrs.append(stamp)
+            resource = group.setdefault("resource", {})
+            attrs = resource.get("attributes", [])
+            resource["attributes"] = [*(a for a in attrs if a.get("key") != SESSION_NAME), stamp]
         return document
 
     # ------------------------------------------------------------ ingest

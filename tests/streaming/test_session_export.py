@@ -7,6 +7,7 @@ import json
 from agentevals.genai.extract import extract_conversation
 from agentevals.genai.messages import text_of
 from agentevals.loader import load_traces
+from agentevals.loader.auto import load_traces_from_obj
 from agentevals.otel.decode import decode_json_document
 from agentevals.runner import evaluation_groups
 from agentevals.streaming.manager import LiveManager
@@ -67,3 +68,16 @@ async def test_every_resource_carries_the_session_name():
             if a["key"] == "agentevals.session_name"
         }
         assert names == {session_id}
+
+
+async def test_reruns_with_one_name_export_as_separate_conversations():
+    mgr = LiveManager(completion_grace_seconds=0, idle_timeout_seconds=0)
+    for trace in ("run1", "run2"):
+        resource = named("demo", **{"service.instance.id": trace})
+        await mgr.ingest_spans(decode_json_document(request([chat(trace=trace)], resource), strict=True))
+        mgr.tick()
+    assert list(mgr.sessions) == ["demo", "demo-2"]
+
+    traces = [t for s in mgr.sessions for t in load_traces_from_obj(mgr.session_document(s))]
+
+    assert [key for key, _ in evaluation_groups(traces, "auto")] == ["demo", "demo-2"]
