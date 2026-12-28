@@ -69,6 +69,22 @@ class TestTableFormatTiming:
         assert "[INFO]  token_usage_v1" in output
 
 
+class TestNotEvaluatedReason:
+    def _result(self, details: dict | None) -> RunResult:
+        mr = MetricResult(metric_name="hallucinations_v1", eval_status="NOT_EVALUATED", details=details)
+        return RunResult(trace_results=[TraceResult(trace_id="abc123", num_invocations=1, metric_results=[mr])])
+
+    def test_table_and_summary_show_the_reason(self):
+        result = self._result({"reason": "no message content"})
+        for fmt in ("table", "summary"):
+            assert "no message content" in format_results(result, fmt=fmt)
+
+    def test_no_reason_no_suffix(self):
+        output = format_results(self._result(None), fmt="summary")
+        metric_line = [line for line in output.splitlines() if "hallucinations_v1" in line][0]
+        assert metric_line.rstrip().endswith("(NOT_EVALUATED)")
+
+
 class TestJsonFormatTiming:
     def test_duration_ms_in_json(self):
         mr = MetricResult(
