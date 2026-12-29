@@ -22,6 +22,7 @@ from google.rpc.status_pb2 import Status
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from ..otel.decode import DecodeResult
+from ..otel.model import load_json
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +264,7 @@ def _parse_body(
             raise OtlpError(400, f"Unable to parse Protobuf request body: {exc}") from exc
 
     try:
-        body = json.loads(raw)
+        body = load_json(raw)
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
         # RecursionError: json.loads rejects nesting past ~1000 levels, and the
         # exception is not a ValueError, so it needs naming explicitly.

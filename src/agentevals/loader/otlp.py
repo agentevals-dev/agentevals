@@ -17,7 +17,7 @@ import logging
 from typing import Any
 
 from ..otel.decode import DecodeResult, decode_bare_spans_json, decode_json_document, is_otlp_document
-from ..otel.model import Trace, build_traces
+from ..otel.model import Trace, build_traces, load_json
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ def decode_otlp_text(content: str) -> DecodeResult:
     if not content:
         return DecodeResult()
     try:
-        data = json.loads(content)
+        data = load_json(content)
     except ValueError:
         data = _NOT_JSON
     except RecursionError as exc:
@@ -56,7 +56,7 @@ def decode_otlp_text(content: str) -> DecodeResult:
         if not line:
             continue
         try:
-            obj = json.loads(line)
+            obj = load_json(line)
         except (ValueError, RecursionError) as exc:
             raise ValueError(f"line {number}: invalid JSON") from exc
         if is_otlp_document(obj):

@@ -23,7 +23,7 @@ from agentevals import __version__
 from .._semconv import SERVICE_NAME
 from ..otel.decode import decode_bare_spans_json, decode_json_document
 from ..otel.identity import coerce_key
-from ..otel.model import EMPTY_SCOPE, LogRecord, Resource, Scope, Span
+from ..otel.model import EMPTY_SCOPE, LogRecord, Resource, Scope, Span, load_json
 from ..utils.log_buffer import log_buffer
 from .dependencies import get_trace_manager, require_trace_manager
 from .models import DebugLoadData, StandardResponse
@@ -170,7 +170,7 @@ def _read_json(zf: zipfile.ZipFile, info: zipfile.ZipInfo | None, default: Any) 
     if info is None:
         return default
     try:
-        return json.loads(zf.read(info))
+        return load_json(zf.read(info))
     except (ValueError, RecursionError, zipfile.BadZipFile) as exc:
         raise HTTPException(status_code=400, detail=f"Unreadable bundle entry {info.filename!r}") from exc
 

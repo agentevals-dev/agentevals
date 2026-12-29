@@ -12,6 +12,7 @@ Attribute values are decoded OTLP ``AnyValue``: ``str``, ``bool``, ``int``, ``fl
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -245,6 +246,20 @@ def attr_float(attrs: Mapping[str, Any], key: str) -> float | None:
     return None
 
 
+# An escaped or a raw UTF-16 surrogate, paired or not.
+_MAYBE_SURROGATE = re.compile(rb"\\u[dD]|\xed[\xa0-\xbf]")
+
+
+def load_json(text: str | bytes) -> Any:
+    """``json.loads`` with each half of a truncated emoji (a lone surrogate) replaced by U+FFFD."""
+    parsed = json.loads(text)
+    raw = text.encode("utf-8", "surrogatepass") if isinstance(text, str) else text
+    if not _MAYBE_SURROGATE.search(raw):
+        return parsed
+    clean = json.dumps(parsed, ensure_ascii=False)
+    return json.loads(clean.encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
+
+
 def parse_json_value(value: Any) -> Any:
     """Structured values pass through; strings are parsed as JSON within a size cap.
 
@@ -257,7 +272,7 @@ def parse_json_value(value: Any) -> Any:
     if not isinstance(value, str) or len(value) > MAX_JSON_PARSE_BYTES:
         return None
     try:
-        return json.loads(value)
+        return load_json(value)
     except (ValueError, RecursionError):
         return None
 

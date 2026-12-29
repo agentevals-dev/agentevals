@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
@@ -88,7 +91,9 @@ def _build_lifespan():
         try:
             storage_settings = StorageSettings.from_env()
         except Exception as exc:
-            logger.error("Storage configuration invalid; /api/runs will not be available: %s", exc)
+            logger.error(
+                "Storage configuration invalid; /api/runs will not be available: %s", exc
+            )
 
         if storage_settings is not None and storage_settings.backend == "postgres":
             migrator = Migrator(
@@ -201,6 +206,12 @@ def create_app(
         allow_headers=["*"],
         expose_headers=["*"],
     )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError) -> Response:
+        # The default body echoes the input as UTF-8, which fails on a lone surrogate.
+        body = json.dumps({"detail": jsonable_encoder(exc.errors())})
+        return Response(body, status_code=422, media_type="application/json")
 
     app.include_router(router, prefix="/api")
     app.include_router(debug_router, prefix="/api/debug")
