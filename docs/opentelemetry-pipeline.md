@@ -170,7 +170,7 @@ Each result is a `gen_ai.evaluation.result` log event attached to the span it sc
 | `agentevals.evaluation.score.threshold` | The score a result must reach to pass; absent for `informational` metrics |
 | `gen_ai.evaluation.explanation` | Only with `AGENTEVALS_EVALUATION_EVENTS_EXPLANATION=true`: the evaluator's explanation, or the judge's rubric rationales for that turn, lowest score first |
 | `gen_ai.agent.name`, `gen_ai.conversation.id`, `gen_ai.response.id` | Copied from the evaluated span when present |
-| `agentevals.evaluator.type` | `llm_judge` or `deterministic` for built in metrics |
+| `agentevals.evaluator.type` | `llm_judge`, `decision_model` or `deterministic` for built in metrics |
 | `agentevals.eval.run.id` | The run: a queued run, an evaluation recorded in run storage, or the `run_id` of an `EvaluateTraces` call |
 | `agentevals.eval.case.id`, `agentevals.eval.set.id` | When known |
 
