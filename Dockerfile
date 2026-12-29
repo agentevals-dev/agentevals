@@ -53,7 +53,8 @@ RUN UV_PYTHON_PREFERENCE=only-system \
 # every pod start. Importing writes it for what the server loads and nothing else: compiling the
 # whole venv costs about 370 MB, mostly for modules that are never imported. Evaluators outside
 # DIRECT_EVALUATORS (Vertex AI and ROUGE backed) are left out on purpose and compile on first use.
-RUN /app/.venv/bin/python - <<'EOF'
+# LiteLLM downloads its model price list when imported; the env var keeps this step off the network.
+RUN LITELLM_LOCAL_MODEL_COST_MAP=True /app/.venv/bin/python - <<'EOF'
 import importlib
 import pkgutil
 import sys
@@ -71,6 +72,9 @@ for name in (
     "google.adk.models.lite_llm",
     "google.adk.integrations.openai",
     "litellm",
+    "httpcore",
+    "httpcore._async.http2",
+    "httpcore._sync.http2",
     "anyio._backends._asyncio",
     "uvicorn.lifespan.on",
     "uvicorn.loops.uvloop",
