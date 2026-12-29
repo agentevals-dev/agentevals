@@ -25,7 +25,9 @@ from ..run.sinks import log_registered_sinks
 from ..run.worker import AsyncRunWorker
 from ..storage import StorageSettings, build_repos
 from ..storage.postgres.migrator import Migrator, discover_migrations
+from ..storage.repos.memory import MemoryAnnotationRepository
 from ..utils.log_buffer import log_buffer
+from .annotation_routes import annotation_router
 from .debug_routes import debug_router
 from .models import OtlpReceiverPorts
 from .routes import router
@@ -92,8 +94,9 @@ def _build_lifespan():
             storage_settings = StorageSettings.from_env()
         except Exception as exc:
             logger.error(
-                "Storage configuration invalid; /api/runs will not be available: %s", exc
+                "Storage configuration invalid; /api/runs and annotation queues will not be available: %s", exc
             )
+            app.state.annotations = None
 
         if storage_settings is not None and storage_settings.backend == "postgres":
             migrator = Migrator(
@@ -128,6 +131,7 @@ def _build_lifespan():
             repos = await build_repos(storage_settings)
             app.state.storage_settings = storage_settings
             app.state.repos = repos
+            app.state.annotations = repos.annotations
             app.state.run_service = RunService(repos.runs, repos.results)
 
             worker = AsyncRunWorker(runs=repos.runs, results=repos.results, settings=storage_settings)
@@ -216,6 +220,8 @@ def create_app(
     app.include_router(router, prefix="/api")
     app.include_router(debug_router, prefix="/api/debug")
     app.include_router(runs_router, prefix="/api")
+    app.include_router(annotation_router, prefix="/api")
+    app.state.annotations = MemoryAnnotationRepository()
 
     if trace_manager is not None:
         app.state.trace_manager = trace_manager

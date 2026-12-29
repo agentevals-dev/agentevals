@@ -14,7 +14,16 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from ..models import Result, ResultStatus, Run, RunSpec, RunStatus
+from ..models import (
+    Annotation,
+    AnnotationQueue,
+    AnnotationQueueItem,
+    Result,
+    ResultStatus,
+    Run,
+    RunSpec,
+    RunStatus,
+)
 from . import Repos
 
 if TYPE_CHECKING:
@@ -401,6 +410,126 @@ class PostgresResultRepository:
         await self._pool.execute(f"DELETE FROM {self._t} WHERE run_id = $1", run_id)
 
 
+_ITEM_COLUMNS = "item_id, queue_id, session_id, summary, label, comment, annotated_at, created_at"
+
+
+def _row_to_item(row: "asyncpg.Record") -> AnnotationQueueItem:
+    annotation = None
+    if row["label"] is not None:
+        annotation = Annotation(label=row["label"], comment=row["comment"], annotated_at=row["annotated_at"])
+    return AnnotationQueueItem(
+        item_id=row["item_id"],
+        queue_id=row["queue_id"],
+        session_id=row["session_id"],
+        summary=row["summary"],
+        annotation=annotation,
+        created_at=row["created_at"],
+    )
+
+
+class PostgresAnnotationRepository:
+    def __init__(self, pool: "asyncpg.Pool", schema: str) -> None:
+        self._pool = pool
+        self._queues = f'"{schema}".annotation_queue'
+        self._items = f'"{schema}".annotation_queue_item'
+
+    async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue:
+        await self._pool.execute(
+            f"INSERT INTO {self._queues} (queue_id, name, created_at) VALUES ($1, $2, $3)",
+            queue.queue_id,
+            queue.name,
+            queue.created_at,
+        )
+        return queue
+
+    async def list_queues(self) -> list[AnnotationQueue]:
+        rows = await self._pool.fetch(
+            f"""
+            SELECT q.*, ARRAY(
+                       SELECT i.session_id FROM {self._items} i
+                        WHERE i.queue_id = q.queue_id ORDER BY i.created_at, i.item_id
+                   ) AS session_ids
+              FROM {self._queues} q
+             ORDER BY q.created_at, q.queue_id
+            """
+        )
+        return [AnnotationQueue(**dict(r)) for r in rows]
+
+    async def delete_queue(self, queue_id: UUID) -> bool:
+        return await self._pool.execute(f"DELETE FROM {self._queues} WHERE queue_id = $1", queue_id) == "DELETE 1"
+
+    async def add_item(
+        self, item: AnnotationQueueItem, session_gzip: bytes, trace_gzip: bytes
+    ) -> AnnotationQueueItem | None:
+        import asyncpg
+
+        try:
+            row = await self._pool.fetchrow(
+                f"""
+                INSERT INTO {self._items}
+                    (item_id, queue_id, session_id, summary, session_gzip, trace_gzip, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                ON CONFLICT (queue_id, session_id) DO UPDATE SET session_id = EXCLUDED.session_id
+                RETURNING {_ITEM_COLUMNS}
+                """,
+                item.item_id,
+                item.queue_id,
+                item.session_id,
+                item.summary,
+                session_gzip,
+                trace_gzip,
+                item.created_at,
+            )
+        except asyncpg.ForeignKeyViolationError:
+            return None
+        return _row_to_item(row)
+
+    async def list_items(self, queue_id: UUID, *, limit: int, offset: int = 0) -> list[AnnotationQueueItem] | None:
+        rows = await self._pool.fetch(
+            f"""
+            SELECT {_ITEM_COLUMNS} FROM {self._items}
+             WHERE queue_id = $1 ORDER BY created_at, item_id LIMIT $2 OFFSET $3
+            """,
+            queue_id,
+            limit,
+            offset,
+        )
+        if not rows and not await self._pool.fetchval(f"SELECT 1 FROM {self._queues} WHERE queue_id = $1", queue_id):
+            return None
+        return [_row_to_item(r) for r in rows]
+
+    async def get_session(self, queue_id: UUID, item_id: UUID) -> bytes | None:
+        return await self._pool.fetchval(
+            f"SELECT session_gzip FROM {self._items} WHERE queue_id = $1 AND item_id = $2", queue_id, item_id
+        )
+
+    async def get_trace(self, queue_id: UUID, item_id: UUID) -> bytes | None:
+        return await self._pool.fetchval(
+            f"SELECT trace_gzip FROM {self._items} WHERE queue_id = $1 AND item_id = $2", queue_id, item_id
+        )
+
+    async def annotate(self, queue_id: UUID, item_id: UUID, annotation: Annotation) -> AnnotationQueueItem | None:
+        row = await self._pool.fetchrow(
+            f"""
+            UPDATE {self._items} SET label = $3, comment = $4, annotated_at = $5
+             WHERE queue_id = $1 AND item_id = $2
+            RETURNING {_ITEM_COLUMNS}
+            """,
+            queue_id,
+            item_id,
+            annotation.label,
+            annotation.comment,
+            annotation.annotated_at,
+        )
+        return _row_to_item(row) if row else None
+
+    async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool:
+        status = await self._pool.execute(
+            f"DELETE FROM {self._items} WHERE queue_id = $1 AND item_id = $2", queue_id, item_id
+        )
+        return status == "DELETE 1"
+
+
 class PostgresRepos(Repos):
     """Repos backed by a single asyncpg pool. ``close()`` shuts the pool down."""
 
@@ -409,6 +538,7 @@ class PostgresRepos(Repos):
             sessions=PostgresSessionRepository(pool, schema),
             runs=PostgresRunRepository(pool, schema),
             results=PostgresResultRepository(pool, schema),
+            annotations=PostgresAnnotationRepository(pool, schema),
             backend="postgres",
         )
         self._pool = pool

@@ -30,6 +30,7 @@ from .models import (
 )
 
 if TYPE_CHECKING:
+    from ..otel.model import Trace
     from ..streaming.manager import LiveManager
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,14 @@ class GetTraceRequest(BaseModel):
     session_id: str
 
 
+def eval_set_data(traces: list[Trace], key: str, eval_set_id: str) -> CreateEvalSetData | None:
+    """The traces as a one case golden eval set, or ``None`` when they form no turn."""
+    turns = extract_conversation(traces, key).turns
+    if not turns:
+        return None
+    return CreateEvalSetData(eval_set=eval_set_from_turns(eval_set_id, turns), num_invocations=len(turns))
+
+
 async def _do_create_eval_set(
     request: CreateEvalSetRequest, manager: LiveManager
 ) -> StandardResponse[CreateEvalSetData]:
@@ -78,15 +87,10 @@ async def _do_create_eval_set(
                     f"ensure opentelemetry-instrumentation-openai-v2 is installed."
                 ),
             )
-        conversation = extract_conversation(traces, request.session_id)
-        if not conversation.turns:
+        data = eval_set_data(traces, request.session_id, request.eval_set_id)
+        if data is None:
             raise HTTPException(status_code=400, detail="No turns found in session")
-        return StandardResponse(
-            data=CreateEvalSetData(
-                eval_set=eval_set_from_turns(request.eval_set_id, conversation.turns),
-                num_invocations=len(conversation.turns),
-            )
-        )
+        return StandardResponse(data=data)
 
     except HTTPException:
         raise

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import json
 import logging
 import os
 import threading
@@ -68,6 +69,35 @@ def _resource_groups(items: Iterable[Any]) -> list[list[Any]]:
     for item in items:
         groups.setdefault((id(item.resource), item.trace_id), []).append(item)
     return list(groups.values())
+
+
+def _traces(snapshots: Iterable[TraceSnapshot]) -> list[Trace]:
+    spans: list[Span] = []
+    logs: list[LogRecord] = []
+    for snap in snapshots:
+        spans.extend(snap.spans)
+        logs.extend(snap.logs)
+    traces, _ = build_traces(spans, logs)
+    return traces
+
+
+def _document(session_id: str, traces: list[Trace]) -> dict:
+    document = encode_traces(traces)
+    stamp = {"key": SESSION_NAME, "value": {"stringValue": session_id}}
+    for group in (*document.get("resourceSpans", []), *document.get("resourceLogs", [])):
+        resource = group.setdefault("resource", {})
+        attrs = resource.get("attributes", [])
+        resource["attributes"] = [*(a for a in attrs if a.get("key") != SESSION_NAME), stamp]
+    return document
+
+
+@dataclass(frozen=True, slots=True)
+class SessionCapture:
+    """A session copy that outlives the live store: protojson summary and ``Session``, and OTLP/JSON bytes."""
+
+    summary: str
+    view: bytes
+    document: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,24 +288,26 @@ class LiveManager:
 
     def session_traces(self, session: LiveSession | str) -> list[Trace]:
         session_id = session if isinstance(session, str) else session.session_id
-        spans: list[Span] = []
-        logs: list[LogRecord] = []
-        for snap in self.store.snapshot(session_id):
-            spans.extend(snap.spans)
-            logs.extend(snap.logs)
-        traces, _ = build_traces(spans, logs)
-        return traces
+        return _traces(self.store.snapshot(session_id))
 
     def session_document(self, session: LiveSession | str) -> dict:
         """The session as one OTLP/JSON document, every resource stamped with ``agentevals.session_name``."""
         session_id = session if isinstance(session, str) else session.session_id
-        document = encode_traces(self.session_traces(session_id))
-        stamp = {"key": SESSION_NAME, "value": {"stringValue": session_id}}
-        for group in (*document.get("resourceSpans", []), *document.get("resourceLogs", [])):
-            resource = group.setdefault("resource", {})
-            attrs = resource.get("attributes", [])
-            resource["attributes"] = [*(a for a in attrs if a.get("key") != SESSION_NAME), stamp]
-        return document
+        return _document(session_id, self.session_traces(session_id))
+
+    async def capture(self, session: LiveSession) -> SessionCapture:
+        """The session's view and export, both from one snapshot."""
+        facts = session_facts(session)
+        return await asyncio.to_thread(self._capture, facts, self.store.snapshot(session.session_id))
+
+    def _capture(self, facts: SessionFacts, snapshots: list[TraceSnapshot]) -> SessionCapture:
+        conversation, spans = self._conversation(facts.session_id, snapshots)
+        view = session_view(facts, conversation, spans)
+        return SessionCapture(
+            summary=json_format.MessageToJson(view.summary, indent=None),
+            view=json_format.MessageToJson(view, indent=None).encode(),
+            document=json.dumps(_document(facts.session_id, _traces(snapshots))).encode(),
+        )
 
     # ------------------------------------------------------------ ingest
 

@@ -13,8 +13,8 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from ..models import Result, Run, RunStatus
-from . import Repos, ResultRepository, RunRepository, SessionRepository
+from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunStatus
+from . import AnnotationStorageFull, Repos, ResultRepository, RunRepository, SessionRepository
 
 if TYPE_CHECKING:
     from ...streaming.session import TraceSession
@@ -160,6 +160,81 @@ class MemoryResultRepository:
                 self._results.pop(rid, None)
 
 
+MAX_ANNOTATION_BYTES = 256 * 1024 * 1024
+
+
+class MemoryAnnotationRepository:
+    """Holds at most ``max_bytes`` of session copies."""
+
+    def __init__(self, max_bytes: int = MAX_ANNOTATION_BYTES) -> None:
+        self._max_bytes = max_bytes
+        self._queues: dict[UUID, AnnotationQueue] = {}
+        self._items: dict[UUID, dict[UUID, tuple[AnnotationQueueItem, bytes, bytes]]] = {}
+        self._lock = asyncio.Lock()
+
+    async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue:
+        async with self._lock:
+            self._queues[queue.queue_id] = queue
+            self._items[queue.queue_id] = {}
+            return queue
+
+    async def list_queues(self) -> list[AnnotationQueue]:
+        async with self._lock:
+            return [
+                q.model_copy(update={"session_ids": [item.session_id for item, _, _ in self._items[i].values()]})
+                for i, q in self._queues.items()
+            ]
+
+    async def delete_queue(self, queue_id: UUID) -> bool:
+        async with self._lock:
+            self._items.pop(queue_id, None)
+            return self._queues.pop(queue_id, None) is not None
+
+    async def add_item(
+        self, item: AnnotationQueueItem, session_gzip: bytes, trace_gzip: bytes
+    ) -> AnnotationQueueItem | None:
+        async with self._lock:
+            items = self._items.get(item.queue_id)
+            if items is None:
+                return None
+            for existing, _, _ in items.values():
+                if existing.session_id == item.session_id:
+                    return existing
+            held = sum(len(i.summary) + len(s) + len(t) for q in self._items.values() for i, s, t in q.values())
+            if held + len(item.summary) + len(session_gzip) + len(trace_gzip) > self._max_bytes:
+                raise AnnotationStorageFull("annotation memory is full, delete a queue or configure Postgres")
+            items[item.item_id] = (item, session_gzip, trace_gzip)
+            return item
+
+    async def list_items(self, queue_id: UUID, *, limit: int, offset: int = 0) -> list[AnnotationQueueItem] | None:
+        async with self._lock:
+            items = self._items.get(queue_id)
+            return None if items is None else [i for i, _, _ in items.values()][offset : offset + limit]
+
+    async def get_session(self, queue_id: UUID, item_id: UUID) -> bytes | None:
+        async with self._lock:
+            entry = self._items.get(queue_id, {}).get(item_id)
+            return entry[1] if entry else None
+
+    async def get_trace(self, queue_id: UUID, item_id: UUID) -> bytes | None:
+        async with self._lock:
+            entry = self._items.get(queue_id, {}).get(item_id)
+            return entry[2] if entry else None
+
+    async def annotate(self, queue_id: UUID, item_id: UUID, annotation: Annotation) -> AnnotationQueueItem | None:
+        async with self._lock:
+            entry = self._items.get(queue_id, {}).get(item_id)
+            if entry is None:
+                return None
+            item = entry[0].model_copy(update={"annotation": annotation})
+            self._items[queue_id][item_id] = (item, *entry[1:])
+            return item
+
+    async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool:
+        async with self._lock:
+            return self._items.get(queue_id, {}).pop(item_id, None) is not None
+
+
 class MemoryRepos(Repos):
     @classmethod
     def create(cls) -> "MemoryRepos":
@@ -167,11 +242,13 @@ class MemoryRepos(Repos):
             sessions=MemorySessionRepository(),
             runs=MemoryRunRepository(),
             results=MemoryResultRepository(),
+            annotations=MemoryAnnotationRepository(),
             backend="memory",
         )
 
 
 __all__ = [
+    "MemoryAnnotationRepository",
     "MemoryRepos",
     "MemoryResultRepository",
     "MemoryRunRepository",

@@ -130,3 +130,34 @@ class Result(BaseModel):
     tokens_used: dict[str, Any] | None = None
     latency_ms: int | None = None
     created_at: datetime = Field(default_factory=_now)
+
+
+AnnotationLabel = Literal["looks_correct", "doesnt_look_correct"]
+
+
+class Annotation(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    label: AnnotationLabel
+    comment: str = ""
+    annotated_at: datetime
+
+
+class AnnotationQueue(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    queue_id: UUID
+    name: str
+    session_ids: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=_now)
+
+
+class AnnotationQueueItem(BaseModel):
+    """A queued session. ``summary`` is a protojson ``SessionSummary``; the session and trace are read separately."""
+
+    item_id: UUID
+    queue_id: UUID
+    session_id: str
+    summary: str
+    annotation: Annotation | None = None
+    created_at: datetime = Field(default_factory=_now)

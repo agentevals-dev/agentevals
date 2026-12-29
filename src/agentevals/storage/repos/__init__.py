@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
-from ..models import Result, Run, RunStatus
+from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunStatus
 
 if False:  # for type checking only — avoids circular import at runtime
     from ...streaming.session import TraceSession
@@ -69,13 +69,39 @@ class ResultRepository(Protocol):
     async def delete_by_run(self, run_id: UUID) -> None: ...
 
 
+class AnnotationStorageFull(RuntimeError):
+    """The in-memory backend has no room for another session copy."""
+
+
+class AnnotationRepository(Protocol):
+    async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue: ...
+    async def list_queues(self) -> list[AnnotationQueue]:
+        """Oldest first, with the session ids each queue holds, in item order."""
+
+    async def delete_queue(self, queue_id: UUID) -> bool: ...
+    async def add_item(
+        self, item: AnnotationQueueItem, session_gzip: bytes, trace_gzip: bytes
+    ) -> AnnotationQueueItem | None:
+        """Insert the item. If the queue already holds its session id, returns that item unchanged.
+        ``None`` when the queue does not exist."""
+
+    async def list_items(self, queue_id: UUID, *, limit: int, offset: int = 0) -> list[AnnotationQueueItem] | None:
+        """Oldest first. ``None`` when the queue does not exist."""
+
+    async def get_session(self, queue_id: UUID, item_id: UUID) -> bytes | None: ...
+    async def get_trace(self, queue_id: UUID, item_id: UUID) -> bytes | None: ...
+    async def annotate(self, queue_id: UUID, item_id: UUID, annotation: Annotation) -> AnnotationQueueItem | None: ...
+    async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool: ...
+
+
 @dataclass
 class Repos:
-    """Bundle of the three repos plus a close hook for the underlying pool."""
+    """Bundle of the repos plus a close hook for the underlying pool."""
 
     sessions: SessionRepository
     runs: RunRepository
     results: ResultRepository
+    annotations: AnnotationRepository
     backend: str
 
     async def close(self) -> None:
@@ -83,6 +109,8 @@ class Repos:
 
 
 __all__ = [
+    "AnnotationRepository",
+    "AnnotationStorageFull",
     "Repos",
     "ResultRepository",
     "RunRepository",
