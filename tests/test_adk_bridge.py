@@ -1,4 +1,4 @@
-"""Captured tool declarations reach ADK judges without changing exported eval sets."""
+"""Conversion of captured tools and their responses for ADK judges and eval sets."""
 
 from __future__ import annotations
 
@@ -14,6 +14,29 @@ REF = SpanRef("trace", "turn")
 
 def _call(definitions, agent_name=None):
     return LlmCall(ref=REF, operation="chat", agent_name=agent_name, tool_definitions=definitions)
+
+
+@pytest.mark.parametrize(
+    "result,expected",
+    [
+        (None, {"error": "Tool execution failed"}),
+        (False, {"error": "Tool execution failed", "output": False}),
+        ([], {"error": "Tool execution failed", "output": []}),
+        ({"items": []}, {"error": "Tool execution failed", "output": {"items": []}}),
+        ({"output": "partial"}, {"error": "Tool execution failed", "output": "partial"}),
+        ({"error": {"code": "timeout"}, "output": 0}, {"error": {"code": "timeout"}, "output": 0}),
+        ({"error": None}, {"error": "Tool execution failed", "output": {"error": None}}),
+    ],
+)
+def test_failed_tool_export_preserves_result_without_mutating_trace(result, expected):
+    call = ToolCall(name="lookup", call_id="one", result=result, is_error=True)
+    turn = Turn(ref=REF, tool_calls=[call])
+    before = turn.model_dump()
+
+    data = invocation_to_dict(to_adk_invocation(turn))["intermediate_data"]
+
+    assert data["tool_responses"] == [{"name": "lookup", "id": "one", "response": expected}]
+    assert turn.model_dump() == before
 
 
 def test_captured_tools_include_uncalled_tools_and_keep_first_definition():

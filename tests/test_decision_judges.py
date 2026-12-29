@@ -25,6 +25,7 @@ from google.genai import types
 
 from agentevals import builtin_metrics, decision_judges
 from agentevals._semconv import AgentevalsEvaluatorTypeValues
+from agentevals.adk_bridge import to_adk_invocation
 from agentevals.builtin_metrics import evaluate_builtin_metric
 from agentevals.config import (
     BuiltinMetricDef,
@@ -36,6 +37,7 @@ from agentevals.custom_evaluators import evaluate_custom_evaluator
 from agentevals.eval_config_loader import load_eval_config
 from agentevals.evaluation_events import _evaluator_type
 from agentevals.genai.extract import extract_conversation
+from agentevals.genai.model import ToolCall
 from agentevals.resolvers import reset_resolved_credentials, set_resolved_credentials
 from test_runner import _make_tool_trace
 
@@ -271,6 +273,29 @@ class TestTurnResults:
 
 
 class TestTurnContent:
+    @pytest.mark.parametrize("metric", [FINAL, TOOL_USE])
+    async def test_tool_failure_reaches_judge_with_or_without_output(self, decisions, metric):
+        fake, url = decisions
+        (turn,) = extract_conversation([_make_tool_trace([])]).turns
+        output = {"items": ["one"]}
+        turn.tool_calls = [
+            ToolCall(name="lookup", call_id="ok", result=output),
+            ToolCall(name="lookup", call_id="partial", result=output, is_error=True),
+            ToolCall(name="lookup", call_id="missing", is_error=True),
+        ]
+
+        await _evaluate([to_adk_invocation(turn)], url, rubrics=[YES], metric=metric)
+
+        (request,) = fake.requests
+        state = request["body"]["input"]
+        state = json.loads(state) if isinstance(state, str) else state
+        steps = state["tool_calls"]["tool_calls_and_response"]
+        assert [step["tool_response"]["response"] for step in steps] == [
+            {"items": ["one"]},
+            {"error": "Tool execution failed", "output": {"items": ["one"]}},
+            {"error": "Tool execution failed"},
+        ]
+
     @pytest.mark.parametrize(
         ("metric", "expected"),
         [

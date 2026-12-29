@@ -30,7 +30,7 @@ from google.genai import types as genai_types
 from .config import RubricDef
 from .genai.matching import ExpectedConversation, ExpectedTurn
 from .genai.messages import text_of
-from .genai.model import Turn, Usage
+from .genai.model import ToolCall, Turn, Usage
 
 
 def load_eval_set(path: str) -> EvalSet:
@@ -102,6 +102,24 @@ def _as_dict(value: Any, key: str) -> dict[str, Any]:
     return {key: value}
 
 
+def _tool_response(tool: ToolCall) -> dict[str, Any] | None:
+    """Surface a failed span in FunctionResponse even when no result was captured."""
+    result = tool.result
+    if not tool.is_error:
+        return _as_dict(result, "result") if result is not None else None
+
+    failure = {"error": "Tool execution failed"}
+    if result is None:
+        return failure
+    if isinstance(result, dict):
+        if result.get("error"):
+            return result
+        if "output" in result and "error" not in result:
+            return failure | result
+    # An empty or null error field belongs to the original payload.
+    return failure | {"output": result}
+
+
 def _app_details(turn: Turn) -> AppDetails | None:
     """Include all captured tools, even those the agent never called."""
     tools_by_agent: dict[str, dict[str, genai_types.FunctionDeclaration]] = {}
@@ -154,7 +172,8 @@ def to_adk_invocation(turn: Turn) -> Invocation:
                 ),
             )
         )
-        if tool.result is not None:
+        response = _tool_response(tool)
+        if response is not None:
             events.append(
                 InvocationEvent(
                     author=author,
@@ -163,7 +182,7 @@ def to_adk_invocation(turn: Turn) -> Invocation:
                         parts=[
                             genai_types.Part(
                                 function_response=genai_types.FunctionResponse(
-                                    id=tool.call_id, name=tool.name, response=_as_dict(tool.result, "result")
+                                    id=tool.call_id, name=tool.name, response=response
                                 )
                             )
                         ],
