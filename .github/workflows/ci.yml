@@ -143,6 +143,46 @@ jobs:
           curl -fsS http://127.0.0.1:8001/ | grep -q '<div id="root">'
           test "$(docker exec agentevals-ci id -u)" = "1000"
 
+      # The image ships bytecode because the chart's read-only root filesystem cannot cache it.
+      # Nothing else fails when that bytecode goes missing or stale: pods only start slower.
+      # The import system calls SourceFileLoader.source_to_code only for a module it has to compile,
+      # never for one it loads from bytecode, so the check asks the interpreter instead of the files.
+      - name: Shipped bytecode is used
+        run: |
+          docker run --rm -i -e LITELLM_LOCAL_MODEL_COST_MAP=True --entrypoint python "$IMAGE_REF" - <<'EOF'
+          import sys
+          from importlib.machinery import SourceFileLoader
+
+          compiled = []
+          source_to_code = SourceFileLoader.source_to_code
+
+
+          def record(self, data, path, **kwargs):
+              compiled.append(path)
+              return source_to_code(self, data, path, **kwargs)
+
+
+          SourceFileLoader.source_to_code = record
+
+          import agentevals.api.app
+          import agentevals.api.otlp_app
+          import agentevals.cli
+          import agentevals.streaming.manager
+          import google.adk.models.anthropic_llm
+          import google.adk.models.lite_llm
+          import litellm
+          import uvicorn
+          from agentevals.builtin_metrics import DIRECT_EVALUATORS, direct_evaluator_class, metric_catalog
+
+          metric_catalog()
+          for name in DIRECT_EVALUATORS:
+              direct_evaluator_class(name)
+
+          print(f"{len(sys.modules)} modules imported, {len(compiled)} compiled from source")
+          if compiled:
+              sys.exit("missing or stale bytecode, see the bytecode step in the Dockerfile:\n" + "\n".join(compiled[:40]))
+          EOF
+
       - name: Container logs
         if: failure()
         run: docker logs agentevals-ci
