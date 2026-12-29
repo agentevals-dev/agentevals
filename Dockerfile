@@ -5,7 +5,7 @@
 # resolve ARGs in FROM lines and silently skips images that use them.
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv-bin
 
-FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS ui
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS ui
 WORKDIR /build/ui
 COPY ui/package.json ui/package-lock.json ./
 # Skip lifecycle scripts during ci, then rebuild esbuild in its own layer — avoids ETXTBSY when
@@ -15,7 +15,7 @@ RUN npm rebuild esbuild
 COPY ui/ ./
 RUN npm run build
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:046a67617955321254c25dcffa15f1e0d237249e244286edebf0e3a4ea526a22
 
 ARG PYTHON_VERSION=3.14
 # Shared libraries the compiled wheels link against, and tzdata for zoneinfo lookups.
