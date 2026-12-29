@@ -100,7 +100,7 @@ For larger changes, open a draft PR early once the issue is agreed, so the appro
 - Follow the project's existing patterns: inline styles, CSS variables, Ant Design components
 - Use TypeScript for type safety
 - Functional components with hooks
-- CI runs `npm run lint` and `npm run build` in `ui/`
+- CI runs `npm test`, `npm run lint` and `npm run build` in `ui/`
 
 ## Commit Messages
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { css } from '@emotion/react';
-import { Drawer, Button, Modal, message } from 'antd';
+import { Drawer, Button, Modal, message, Alert } from 'antd';
 import { Save } from 'lucide-react';
 import { useTraceContext } from '../../context/TraceContext';
 import { InvocationEditor } from '../builder/InvocationEditor';
@@ -30,6 +30,8 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
   const [editMappings, setEditMappings] = useState<SpanEditMapping[]>([]);
   const [loading, setLoading] = useState(true);
   const [dirty, setDirty] = useState(false);
+  const [originalInvocations, setOriginalInvocations] = useState<Invocation[]>([]);
+  const [invalidTools, setInvalidTools] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
   // Opening the drawer, or another file, starts over (state adjusted during render, not in an effect).
@@ -40,6 +42,7 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
       setLoading(true);
       setError(null);
       setDirty(false);
+      setInvalidTools(new Set());
     }
   }
 
@@ -47,22 +50,23 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
     if (!open) return;
 
     Promise.all([
-      readFileAsText(file).then(async (content) => {
-        const parsed = parseTraceFileForEditing(content, file.name);
-        setParsedFile(parsed);
-
-        const traces = await loadTraces(content);
-        const mappings = buildEditMappings(traces);
-        setEditMappings(mappings);
-      }),
-      convertTraces([file]).then((response) => {
-        const groups: TraceGroup[] = response.traces
+      readFileAsText(file).then(async content => ({
+        parsed: parseTraceFileForEditing(content, file.name),
+        traces: await loadTraces(content),
+      })),
+      convertTraces([file]),
+    ])
+      .then(([{ parsed, traces }, response]) => {
+        const groups = response.traces
           .filter(t => t.invocations.length > 0)
           .map(t => ({ traceId: t.traceId, invocations: t.invocations }));
+        const originals = groups.flatMap(group => group.invocations);
+        setParsedFile(parsed);
+        setOriginalInvocations(originals);
+        setEditMappings(buildEditMappings(traces, originals.map(inv => inv.invocationId)));
         setTraceGroups(groups);
-      }),
-    ])
-      .then(() => setLoading(false))
+        setLoading(false);
+      })
       .catch((err) => {
         setError(err instanceof Error ? err.message : 'Failed to parse trace file');
         setLoading(false);
@@ -87,7 +91,7 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
     if (!parsedFile) return;
 
     const allInvocations = traceGroups.flatMap(g => g.invocations);
-    const content = applyEditsAndSerialize(parsedFile, allInvocations, editMappings);
+    const content = applyEditsAndSerialize(parsedFile, allInvocations, editMappings, originalInvocations);
     const newFile = new File([content], file.name, { type: 'application/octet-stream' });
 
     const newFiles = [...state.traceFiles];
@@ -97,7 +101,7 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
     setDirty(false);
     message.success('Trace file updated');
     onClose();
-  }, [parsedFile, traceGroups, editMappings, file.name, fileIndex, state.traceFiles, actions, onClose]);
+  }, [parsedFile, traceGroups, editMappings, originalInvocations, file.name, fileIndex, state.traceFiles, actions, onClose]);
 
   const handleInvocationChange = useCallback((traceIdx: number, invIdx: number, updated: Invocation) => {
     setTraceGroups(prev => {
@@ -112,11 +116,17 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
     setDirty(true);
   }, []);
 
-  const previewContent = useMemo(() => {
-    if (!parsedFile || !dirty) return null;
-    const allInvocations = traceGroups.flatMap(g => g.invocations);
-    return applyEditsAndSerialize(parsedFile, allInvocations, editMappings);
-  }, [parsedFile, traceGroups, editMappings, dirty]);
+  const preview = useMemo(() => {
+    if (!parsedFile || !dirty || invalidTools.size) return { content: null, error: null };
+    try {
+      return {
+        content: applyEditsAndSerialize(parsedFile, traceGroups.flatMap(g => g.invocations), editMappings, originalInvocations),
+        error: null,
+      };
+    } catch (err) {
+      return { content: null, error: err instanceof Error ? err.message : 'Cannot save tool edits.' };
+    }
+  }, [parsedFile, traceGroups, editMappings, originalInvocations, dirty, invalidTools]);
 
   const initialContent = useMemo(() => {
     if (!parsedFile) return '';
@@ -154,7 +164,7 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
           <Button css={cancelButtonStyle} onClick={handleClose}>
             Cancel
           </Button>
-          <Button css={applyButtonStyle} type="primary" icon={<Save size={16} />} onClick={handleApply} disabled={!dirty || !parsedFile}>
+          <Button css={applyButtonStyle} type="primary" icon={<Save size={16} />} onClick={handleApply} disabled={!dirty || !parsedFile || invalidTools.size > 0 || !!preview.error}>
             Apply Changes
           </Button>
         </div>
@@ -168,6 +178,7 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
         <div css={css`${centeredMessageStyle}; color: var(--status-failure);`}>{error}</div>
       )}
 
+      {preview.error && <Alert type="error" showIcon message={preview.error} />}
       {!loading && !error && (
         <div css={contentStyle}>
           <div css={editorPanelStyle}>
@@ -194,6 +205,13 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
                       key={inv.invocationId}
                       invocation={inv}
                       onChange={(updated) => handleInvocationChange(gIdx, iIdx, updated)}
+                      onToolsValidityChange={valid => {
+                        setInvalidTools(prev => {
+                          const next = new Set(prev);
+                          if (valid) next.delete(inv.invocationId); else next.add(inv.invocationId);
+                          return next;
+                        });
+                      }}
                     />
                   ))}
                 </div>
@@ -202,7 +220,7 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
           </div>
           <div css={previewPanelStyle}>
             <RawJsonPreview
-              content={previewContent || initialContent}
+              content={preview.content || initialContent}
               title="Trace File Preview"
             />
           </div>

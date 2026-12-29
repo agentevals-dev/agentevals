@@ -1,16 +1,19 @@
 import React from 'react';
 import { css } from '@emotion/react';
 import { Input, Tag } from 'antd';
+import { ToolTrajectoryEditor } from './ToolTrajectoryEditor';
 import type { Invocation } from '../../lib/types';
 
 interface InvocationEditorProps {
   invocation: Invocation;
   onChange: (invocation: Invocation) => void;
+  onToolsValidityChange?: (valid: boolean) => void;
 }
 
 export const InvocationEditor: React.FC<InvocationEditorProps> = ({
   invocation,
   onChange,
+  onToolsValidityChange,
 }) => {
   const userText = invocation.userContent?.parts?.[0]?.text || '';
   const responseText = invocation.finalResponse?.parts?.[0]?.text || '';
@@ -69,9 +72,13 @@ export const InvocationEditor: React.FC<InvocationEditorProps> = ({
             <Tag color="lime">Tool Trajectory</Tag>
             <span>{toolUses.length} tool call{toolUses.length !== 1 ? 's' : ''}</span>
           </div>
-          <div css={jsonDisplayStyle}>
+          {onToolsValidityChange ? <ToolTrajectoryEditor
+            data={invocation.intermediateData}
+            onChange={intermediateData => onChange({ ...invocation, intermediateData })}
+            onValidityChange={onToolsValidityChange}
+          /> : <div css={jsonDisplayStyle}>
             <pre>{JSON.stringify({ toolUses, toolResponses }, null, 2)}</pre>
-          </div>
+          </div>}
         </div>
       )}
     </div>
