@@ -26,6 +26,7 @@ from google.adk.evaluation.eval_metrics import (
     JudgeModelOptions,
     LlmAsAJudgeCriterion,
     LlmBackedUserSimulatorCriterion,
+    MetricInfo,
     RubricsBasedCriterion,
     ToolTrajectoryCriterion,
 )
@@ -117,14 +118,74 @@ class MetricDescription:
     informational: bool
 
 
-def metric_catalog() -> list[MetricDescription]:
-    """The built-in metrics agentevals can run, from ADK's registry."""
-    from google.adk.evaluation.metric_evaluator_registry import DEFAULT_METRIC_EVALUATOR_REGISTRY
+def registered_metric_infos() -> list[MetricInfo]:
+    """ADK's standard metrics, in the order its registry lists them.
 
+    Read from the info providers, not from ``DEFAULT_METRIC_EVALUATOR_REGISTRY``: importing the
+    registry imports every evaluator, the Vertex AI and ROUGE ones included, which takes seconds
+    and several hundred MiB on a process that only needs names and descriptions. An ADK release
+    that moved or renamed a provider is read from the registry instead.
+    """
+    try:
+        return _metric_infos_from_providers()
+    except (ImportError, AttributeError) as exc:
+        _warn_registry_fallback("the metric catalog", exc)
+        from google.adk.evaluation.metric_evaluator_registry import DEFAULT_METRIC_EVALUATOR_REGISTRY
+
+        return DEFAULT_METRIC_EVALUATOR_REGISTRY.get_registered_metrics()
+
+
+def _metric_infos_from_providers() -> list[MetricInfo]:
+    from google.adk.evaluation import metric_info_providers as providers
+    from google.adk.evaluation.eval_metrics import PrebuiltMetrics
+
+    return [
+        provider.get_metric_info()
+        for provider in (
+            providers.TrajectoryEvaluatorMetricInfoProvider(),
+            providers.ToolParameterMatchEvaluatorMetricInfoProvider(),
+            providers.ResponseEvaluatorMetricInfoProvider(PrebuiltMetrics.RESPONSE_EVALUATION_SCORE.value),
+            providers.ResponseEvaluatorMetricInfoProvider(PrebuiltMetrics.RESPONSE_MATCH_SCORE.value),
+            providers.SafetyEvaluatorV1MetricInfoProvider(),
+            providers.MultiTurnTaskSuccessV1MetricInfoProvider(),
+            providers.MultiTurnTrajectoryQualityV1MetricInfoProvider(),
+            providers.MultiTurnToolUseQualityV1MetricInfoProvider(),
+            providers.FinalResponseMatchV2EvaluatorMetricInfoProvider(),
+            providers.RubricBasedFinalResponseQualityV1EvaluatorMetricInfoProvider(),
+            providers.HallucinationsV1EvaluatorMetricInfoProvider(),
+            providers.RubricBasedToolUseV1EvaluatorMetricInfoProvider(),
+            providers.PerTurnUserSimulatorQualityV1MetricInfoProvider(),
+            providers.RubricBasedMultiTurnTrajectoryMetricInfoProvider(),
+            providers.ToolCallCountV1MetricInfoProvider(),
+            providers.InferenceCallCountV1MetricInfoProvider(),
+            providers.TokenUsageV1MetricInfoProvider(),
+            providers.InvocationDurationV1MetricInfoProvider(),
+        )
+    ]
+
+
+_registry_fallbacks_warned: set[str] = set()
+
+
+def _warn_registry_fallback(what: str, reason: object) -> None:
+    """Warn once per subject: the fallback works, but its first use costs seconds."""
+    if what in _registry_fallbacks_warned:
+        return
+    _registry_fallbacks_warned.add(what)
+    logger.warning(
+        "Loading ADK's full metric registry for %s (%s). This is slow on first use; "
+        "agentevals may need an update for this google-adk release.",
+        what,
+        reason,
+    )
+
+
+def metric_catalog() -> list[MetricDescription]:
+    """The built-in metrics agentevals can run."""
     from .config import UNSUPPORTED_BUILTIN_METRICS
 
     out = []
-    for metric in DEFAULT_METRIC_EVALUATOR_REGISTRY.get_registered_metrics():
+    for metric in registered_metric_infos():
         name = metric.metric_name
         if name in UNSUPPORTED_BUILTIN_METRICS:
             continue
@@ -499,28 +560,68 @@ def build_eval_metric(
     )
 
 
+_ADK_EVALUATION = "google.adk.evaluation"
+_EFFICIENCY = f"{_ADK_EVALUATION}._efficiency_evaluators"
+
+# Evaluators whose modules import in milliseconds, by metric: the module and the names its class
+# has gone by across the supported ADK releases. The rest (Vertex AI and ROUGE backed) resolve
+# through ADK's registry, which imports all of them.
+DIRECT_EVALUATORS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "tool_trajectory_avg_score": (f"{_ADK_EVALUATION}.trajectory_evaluator", ("TrajectoryEvaluator",)),
+    "tool_parameter_match": (
+        f"{_ADK_EVALUATION}._tool_parameter_match_evaluator",
+        ("_ToolParameterMatchEvaluator", "ToolParameterMatchEvaluator"),
+    ),
+    "final_response_match_v2": ("agentevals.judges", ("FinalResponseMatchV2WithReasoning",)),
+    "rubric_based_final_response_quality_v1": (
+        f"{_ADK_EVALUATION}.rubric_based_final_response_quality_v1",
+        ("RubricBasedFinalResponseQualityV1Evaluator",),
+    ),
+    "rubric_based_tool_use_quality_v1": (
+        f"{_ADK_EVALUATION}.rubric_based_tool_use_quality_v1",
+        ("RubricBasedToolUseV1Evaluator",),
+    ),
+    "rubric_based_multi_turn_trajectory_quality_v1": (
+        f"{_ADK_EVALUATION}.rubric_based_multi_turn_trajectory_evaluator",
+        ("RubricBasedMultiTurnTrajectoryEvaluator",),
+    ),
+    "hallucinations_v1": (f"{_ADK_EVALUATION}.hallucinations_v1", ("HallucinationsV1Evaluator",)),
+    "tool_call_count_v1": (_EFFICIENCY, ("_ToolCallCountV1Evaluator", "ToolCallCountV1Evaluator")),
+    "inference_call_count_v1": (_EFFICIENCY, ("_InferenceCallCountV1Evaluator", "InferenceCallCountV1Evaluator")),
+    "token_usage_v1": (_EFFICIENCY, ("_TokenUsageV1Evaluator", "TokenUsageV1Evaluator")),
+    "invocation_duration_v1": (_EFFICIENCY, ("_InvocationDurationV1Evaluator", "InvocationDurationV1Evaluator")),
+}
+
+
+def direct_evaluator_class(metric_name: str) -> type[Evaluator] | None:
+    """The metric's evaluator class when it can be imported on its own, else ``None``.
+
+    ``None`` also covers an ADK release that moved or renamed the class, so the caller falls back
+    to the registry and the metric keeps working, only slower on first use.
+    """
+    direct = DIRECT_EVALUATORS.get(metric_name)
+    if direct is None:
+        return None
+    import importlib
+
+    module_path, class_names = direct
+    try:
+        module = importlib.import_module(module_path)
+    except ImportError as exc:
+        _warn_registry_fallback(f"metric '{metric_name}'", exc)
+        return None
+    for class_name in class_names:
+        evaluator_cls = getattr(module, class_name, None)
+        if evaluator_cls is not None:
+            return evaluator_cls
+    _warn_registry_fallback(f"metric '{metric_name}'", f"no {' or '.join(class_names)} in {module_path}")
+    return None
+
+
 def get_evaluator(eval_metric: EvalMetric) -> Evaluator:
-    """Resolve an evaluator, using direct imports for known lightweight metrics
-    to avoid pulling in heavy deps (numpy/rouge_score) via the full registry."""
-    name = eval_metric.metric_name
-
-    _DIRECT_EVALUATORS: dict[str, tuple[str, str]] = {
-        "tool_trajectory_avg_score": (
-            "google.adk.evaluation.trajectory_evaluator",
-            "TrajectoryEvaluator",
-        ),
-        "final_response_match_v2": (
-            "agentevals.judges",
-            "FinalResponseMatchV2WithReasoning",
-        ),
-    }
-
-    if name in _DIRECT_EVALUATORS:
-        import importlib
-
-        mod_path, cls_name = _DIRECT_EVALUATORS[name]
-        mod = importlib.import_module(mod_path)
-        evaluator_cls = getattr(mod, cls_name)
+    """A new evaluator for the metric, imported directly when :func:`direct_evaluator_class` has it."""
+    evaluator_cls = direct_evaluator_class(eval_metric.metric_name)
+    if evaluator_cls is not None:
         return evaluator_cls(eval_metric=eval_metric)  # type: ignore[call-arg]
 
     from google.adk.evaluation.metric_evaluator_registry import (

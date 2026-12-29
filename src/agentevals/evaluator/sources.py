@@ -111,11 +111,9 @@ class BuiltinEvaluatorSource(EvaluatorSource):
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    from google.adk.evaluation.metric_evaluator_registry import (
-                        DEFAULT_METRIC_EVALUATOR_REGISTRY,
-                    )
+                    from ..builtin_metrics import registered_metric_infos
 
-                for m in DEFAULT_METRIC_EVALUATOR_REGISTRY.get_registered_metrics():
+                for m in registered_metric_infos():
                     infos.append(
                         EvaluatorInfo(
                             name=m.metric_name,

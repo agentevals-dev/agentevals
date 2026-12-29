@@ -8,6 +8,7 @@ claims as unsupported (agentevals-dev/agentevals#230).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -471,3 +472,78 @@ class TestContentlessTraces:
         conversation = _conversation(agent(span_id="a1"), chat(parent="a1"))
         await evaluate_custom_evaluator(BuiltinMetricDef(name="hallucinations_v1"), conversation, None)
         assert scored == ["hallucinations_v1"]
+
+
+class TestRegistryBypass:
+    """The catalog and the direct imports must describe exactly what ADK's registry holds."""
+
+    REGISTRY_ONLY = {
+        "response_evaluation_score",
+        "response_match_score",
+        "safety_v1",
+        "multi_turn_task_success_v1",
+        "multi_turn_trajectory_quality_v1",
+        "multi_turn_tool_use_quality_v1",
+        "per_turn_user_simulator_quality_v1",
+    }
+
+    @pytest.fixture
+    def registry(self):
+        from google.adk.evaluation.metric_evaluator_registry import DEFAULT_METRIC_EVALUATOR_REGISTRY
+
+        return DEFAULT_METRIC_EVALUATOR_REGISTRY
+
+    def test_metric_infos_match_the_registry(self, registry):
+        assert builtin_metrics.registered_metric_infos() == registry.get_registered_metrics()
+
+    def test_direct_evaluators_are_the_registered_classes(self, registry):
+        for name in builtin_metrics.DIRECT_EVALUATORS:
+            registered, _ = registry._registry[name]
+            direct = builtin_metrics.direct_evaluator_class(name)
+            assert direct is not None and issubclass(direct, registered), name
+
+    @pytest.mark.parametrize(
+        "entry",
+        [("google.adk.evaluation._efficiency_evaluators", ("Renamed",)), ("google.adk.evaluation.moved", ("Any",))],
+        ids=["renamed-class", "moved-module"],
+    )
+    def test_a_class_adk_renamed_or_moved_resolves_through_the_registry(self, registry, monkeypatch, entry):
+        monkeypatch.setitem(builtin_metrics.DIRECT_EVALUATORS, "token_usage_v1", entry)
+        evaluator = builtin_metrics.get_evaluator(builtin_metrics.build_eval_metric("token_usage_v1", None, None))
+        assert type(evaluator) is registry._registry["token_usage_v1"][0]
+
+    def test_a_fallback_is_warned_about_once(self, registry, monkeypatch, caplog):
+        monkeypatch.setattr(builtin_metrics, "_registry_fallbacks_warned", set())
+        monkeypatch.setitem(
+            builtin_metrics.DIRECT_EVALUATORS, "token_usage_v1", ("google.adk.evaluation.moved", ("Any",))
+        )
+        with caplog.at_level("WARNING", logger=builtin_metrics.logger.name):
+            for _ in range(3):
+                builtin_metrics.get_evaluator(builtin_metrics.build_eval_metric("token_usage_v1", None, None))
+        assert len([r for r in caplog.records if "token_usage_v1" in r.getMessage()]) == 1
+
+    def test_a_provider_adk_renamed_or_moved_reads_the_catalog_from_the_registry(self, registry, monkeypatch):
+        from google.adk.evaluation import metric_info_providers
+
+        monkeypatch.setattr(builtin_metrics, "_registry_fallbacks_warned", set())
+        monkeypatch.delattr(metric_info_providers, "TokenUsageV1MetricInfoProvider")
+        assert builtin_metrics.registered_metric_infos() == registry.get_registered_metrics()
+        assert "token_usage_v1" in {m.name for m in builtin_metrics.metric_catalog()}
+
+    def test_every_registered_metric_is_direct_or_known_to_need_the_registry(self, registry):
+        assert set(registry._registry) == set(builtin_metrics.DIRECT_EVALUATORS) | self.REGISTRY_ONLY
+
+    def test_direct_evaluators_do_not_import_the_registry(self):
+        import subprocess
+        import sys
+
+        code = (
+            "import sys\n"
+            "from agentevals import builtin_metrics as b\n"
+            "b.metric_catalog()\n"
+            "assert all(b.direct_evaluator_class(name) for name in b.DIRECT_EVALUATORS)\n"
+            "heavy = [m for m in ('google.adk.evaluation.metric_evaluator_registry', 'vertexai', 'sklearn') "
+            "if m in sys.modules]\n"
+            "assert not heavy, heavy\n"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
