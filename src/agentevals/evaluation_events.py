@@ -128,6 +128,8 @@ def _evaluator_type(evaluator: EvaluatorDef | None) -> str | None:
         return None
     from .builtin_metrics import METRICS_NEEDING_GCP, METRICS_NEEDING_LLM
 
+    if evaluator.decision_backend() is not None:
+        return AgentevalsEvaluatorTypeValues.DECISION_MODEL
     if evaluator.name in METRICS_NEEDING_LLM | METRICS_NEEDING_GCP:
         return AgentevalsEvaluatorTypeValues.LLM_JUDGE
     return AgentevalsEvaluatorTypeValues.DETERMINISTIC

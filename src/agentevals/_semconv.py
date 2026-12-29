@@ -269,6 +269,8 @@ class AgentevalsEvaluatorTypeValues(StrEnum):
     """A language model grades the output."""
     DETERMINISTIC = "deterministic"
     """The score is computed from the trace without a model."""
+    DECISION_MODEL = "decision_model"
+    """A decision model answers each rubric as a yes or no question with a probability."""
 
 
 class ErrorTypeValues(StrEnum):

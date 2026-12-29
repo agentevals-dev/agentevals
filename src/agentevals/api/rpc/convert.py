@@ -70,6 +70,8 @@ TRAJECTORY_MATCH = {
     "ANY_ORDER": evaluation_pb2.TRAJECTORY_MATCH_TYPE_ANY_ORDER,
 }
 TRAJECTORY_MATCH_FROM_PB = {v: k for k, v in TRAJECTORY_MATCH.items()}
+JUDGE_KIND = {"llm": evaluation_pb2.JUDGE_KIND_LLM, "decision": evaluation_pb2.JUDGE_KIND_DECISION}
+JUDGE_KIND_FROM_PB = {v: k for k, v in JUDGE_KIND.items()}
 # A JSON lines document is OTLP/JSON for the loaders, which split the lines themselves.
 TRACE_FORMAT_FROM_PB = {
     common_pb2.TRACE_FORMAT_UNSPECIFIED: None,
@@ -175,11 +177,13 @@ def _evaluator_dict(evaluator: evaluation_pb2.Evaluator) -> dict[str, Any]:
     if message.HasField("threshold"):
         out["threshold"] = message.threshold
     if kind == "builtin":
-        for field in ("judge_model", "credential_ref", "judge_base_url"):
+        for field in ("judge_model", "credential_ref", "judge_base_url", "explain_failures_with"):
             if getattr(message, field):
                 out[field] = getattr(message, field)
         if message.HasField("judge_api_version"):
             out["judge_api_version"] = message.judge_api_version
+        if message.judge_kind in JUDGE_KIND_FROM_PB:
+            out["judge_kind"] = JUDGE_KIND_FROM_PB[message.judge_kind]
         if message.trajectory_match_type in TRAJECTORY_MATCH_FROM_PB:
             out["trajectory_match_type"] = TRAJECTORY_MATCH_FROM_PB[message.trajectory_match_type]
         if message.rubrics:
@@ -229,6 +233,8 @@ def _evaluator_to_pb(evaluator: Any) -> evaluation_pb2.Evaluator:
             trajectory_match_type=TRAJECTORY_MATCH.get(evaluator.trajectory_match_type or "", 0),
             credential_ref=evaluator.credential_ref or "",
             judge_base_url=evaluator.judge_base_url or "",
+            judge_kind=JUDGE_KIND.get(evaluator.judge_kind or "", 0),
+            explain_failures_with=evaluator.explain_failures_with or "",
             rubrics=[evaluation_pb2.Rubric(id=r.id, text=r.text) for r in evaluator.rubrics or []],
         )
         if evaluator.threshold is not None:

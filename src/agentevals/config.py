@@ -39,6 +39,30 @@ INFORMATIONAL_METRICS = frozenset(
     {"tool_call_count_v1", "inference_call_count_v1", "token_usage_v1", "invocation_duration_v1"}
 )
 
+# Built-in metrics that call an LLM judge.
+METRICS_NEEDING_LLM = frozenset(
+    {
+        "final_response_match_v2",
+        "rubric_based_final_response_quality_v1",
+        "hallucinations_v1",
+        "rubric_based_tool_use_quality_v1",
+        "rubric_based_multi_turn_trajectory_quality_v1",
+        "per_turn_user_simulator_quality_v1",
+    }
+)
+
+# Metrics a decision model can judge, with the part of the turn each one scores.
+DECISION_METRICS = {
+    "rubric_based_final_response_quality_v1": "final",
+    "rubric_based_tool_use_quality_v1": "tool",
+}
+_GEMINI_DECISION = re.compile(r"^gemini-decision[\w.-]*$")
+_JEV = re.compile(r"^jev[\w.-]*$")
+_DECISION_PREFIXES = {"gemini/": "gemini", "openai/": "openai", "typesafe/": "typesafe"}
+_DECISION_FORMS = (
+    "gemini-decision-*, jev-*, typesafe/<model>, or gemini/<model> and openai/<model> with judge_kind: decision"
+)
+
 # Caps on the rubrics the judge gets per invocation. The config check here runs first.
 # builtin_metrics.attach_case_rubrics applies them again after eval set rubrics join.
 MAX_RUBRICS_PER_INVOCATION = 20
@@ -97,6 +121,31 @@ def keyed_openai_classes() -> dict[type, type]:
         client: AsyncOpenAI | None = Field(default=None, exclude=True, repr=False)
 
     return {OpenAILlm: JudgeOpenAILlm, OpenAIResponsesLlm: JudgeOpenAIResponsesLlm}
+
+
+def decision_model(model_id: str | None, kind: str | None = None) -> tuple[str, str] | None:
+    """The (provider, model) a judge id runs on when it is a decision model, else None.
+
+    Ids that name a decision model run as one unless kind is "llm". Ids that read like a chat model,
+    such as openai/gpt-6-luna, need kind "decision". Parses the id only, so validation imports no SDK.
+    """
+    if kind == "llm" or not model_id:
+        return None
+    provider, model = next(
+        ((p, model_id[len(prefix) :]) for prefix, p in _DECISION_PREFIXES.items() if model_id.startswith(prefix)),
+        (None, model_id),
+    )
+    if provider in (None, "gemini") and _GEMINI_DECISION.match(model):
+        return "gemini", model
+    if provider == "typesafe" or (provider is None and _JEV.match(model)):
+        return "typesafe", model
+    if kind == "decision":
+        if provider in ("gemini", "openai") and model:
+            return provider, model
+        raise ValueError(
+            f"judge model '{model_id}' is not a decision model agentevals can call. Use {_DECISION_FORMS}."
+        )
+    return None
 
 
 def judge_kind(model_id: str | None) -> str | None:
@@ -163,6 +212,17 @@ class BuiltinMetricDef(BaseModel):
             "Applies only with credential_ref."
         ),
     )
+    judge_kind: Literal["llm", "decision"] | None = Field(
+        default=None,
+        description=(
+            "Whether judge_model is an LLM judge or a decision model. Unset: decision for ids that name one "
+            "(gemini-decision-*, jev-*, typesafe/<model>), llm otherwise."
+        ),
+    )
+    explain_failures_with: str | None = Field(
+        default=None,
+        description="LLM judge that explains the rubrics a decision model failed. Uses its provider's environment key.",
+    )
 
     @field_validator("trajectory_match_type")
     @classmethod
@@ -205,9 +265,51 @@ class BuiltinMetricDef(BaseModel):
             )
         return self
 
+    def decision_backend(self) -> tuple[str, str] | None:
+        """The (provider, model) of a decision model judge, else None."""
+        if self.name not in METRICS_NEEDING_LLM:
+            return None
+        return decision_model(self.judge_model, self.judge_kind)
+
+    @model_validator(mode="after")
+    def _decision_judge_fits_metric(self) -> BuiltinMetricDef:
+        if self.name not in METRICS_NEEDING_LLM:
+            if self.judge_kind or self.explain_failures_with or decision_model(self.judge_model) is not None:
+                raise ValueError(
+                    f"Built-in metric '{self.name}' has no judge, so it takes no decision model judge_model, "
+                    "judge_kind or explain_failures_with"
+                )
+            return self
+        if self.judge_kind == "decision" and not self.judge_model:
+            raise ValueError(f"Built-in metric '{self.name}' sets judge_kind: decision, which needs a judge_model")
+        backend = decision_model(self.judge_model, self.judge_kind)
+        if backend is None:
+            if self.explain_failures_with:
+                raise ValueError(
+                    f"Built-in metric '{self.name}' sets explain_failures_with, which applies only to a decision "
+                    "model judge_model"
+                )
+            return self
+        if self.name not in DECISION_METRICS:
+            raise ValueError(
+                f"Built-in metric '{self.name}' needs an LLM judge, and '{self.judge_model}' is a decision model. "
+                f"Decision models work with: {', '.join(sorted(DECISION_METRICS))}"
+            )
+        if self.judge_api_version is not None:
+            raise ValueError(
+                f"Built-in metric '{self.name}' sets judge_api_version, which a decision model does not take"
+            )
+        if self.explain_failures_with and decision_model(self.explain_failures_with) is not None:
+            raise ValueError(
+                f"Built-in metric '{self.name}' sets explain_failures_with to a decision model; it needs an LLM judge"
+            )
+        return self
+
     @model_validator(mode="after")
     def _judge_takes_run_settings(self) -> BuiltinMetricDef:
         if not self.credential_ref and self.judge_api_version is None:
+            return self
+        if self.decision_backend() is not None:
             return self
         kind = judge_kind(self.judge_model)
         model = self.judge_model or "the default judge"
@@ -330,12 +432,27 @@ EvaluatorDef = Annotated[
 ]
 
 
+def _run_judge_settings(
+    name: str, judge_model: str | None, judge_kind: str | None, explain_failures_with: str | None
+) -> dict[str, str | None]:
+    """The run level judge settings built-in *name* takes.
+
+    A metric without a judge rejects decision settings, so it gets none of them. It still takes an LLM
+    judge_model, as it always has.
+    """
+    if name in METRICS_NEEDING_LLM:
+        return {"judge_model": judge_model, "judge_kind": judge_kind, "explain_failures_with": explain_failures_with}
+    return {"judge_model": None if decision_model(judge_model, judge_kind) else judge_model}
+
+
 def make_builtin_evaluator_entries(
     metric_names: list[str] | None,
     *,
     judge_model: str | None = None,
     threshold: float | None = None,
     trajectory_match_type: str | None = None,
+    judge_kind: str | None = None,
+    explain_failures_with: str | None = None,
 ) -> list[BuiltinMetricDef]:
     metrics = metric_names if metric_names is not None else ["tool_trajectory_avg_score"]
 
@@ -344,9 +461,9 @@ def make_builtin_evaluator_entries(
         evaluators.append(
             BuiltinMetricDef(
                 name=name,
-                judge_model=judge_model,
                 threshold=None if name in INFORMATIONAL_METRICS else threshold,
                 trajectory_match_type=trajectory_match_type,
+                **_run_judge_settings(name, judge_model, judge_kind, explain_failures_with),
             )
         )
     return evaluators
@@ -358,6 +475,8 @@ def apply_builtin_overrides(
     judge_model: str | None = None,
     threshold: float | None = None,
     trajectory_match_type: str | None = None,
+    judge_kind: str | None = None,
+    explain_failures_with: str | None = None,
 ) -> list[EvaluatorDef]:
     """Return a new evaluator list with run-level overrides applied to built-ins.
 
@@ -368,8 +487,8 @@ def apply_builtin_overrides(
     for evaluator in evaluators:
         if isinstance(evaluator, BuiltinMetricDef):
             payload = evaluator.model_dump(by_alias=False)
-            if judge_model is not None:
-                payload["judge_model"] = judge_model
+            judge = _run_judge_settings(evaluator.name, judge_model, judge_kind, explain_failures_with)
+            payload.update({key: value for key, value in judge.items() if value is not None})
             if threshold is not None and evaluator.name not in INFORMATIONAL_METRICS:
                 payload["threshold"] = threshold
             if trajectory_match_type is not None:

@@ -405,6 +405,8 @@ async def evaluate_custom_evaluator(
             rubrics=criterion_rubrics(evaluator_def.rubrics),
             case_rubrics=expected_rubrics(expected),
             model_calls=model_calls,
+            decision_backend=evaluator_def.decision_backend(),
+            explain_failures_with=evaluator_def.explain_failures_with,
         )
         if alignment:
             result.details = {**(result.details or {}), **alignment}

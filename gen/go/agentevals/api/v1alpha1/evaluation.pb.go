@@ -75,6 +75,59 @@ func (TrajectoryMatchType) EnumDescriptor() ([]byte, []int) {
 	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{0}
 }
 
+// What kind of model judge_model names.
+type JudgeKind int32
+
+const (
+	// Decision for ids that name a decision model (gemini-decision-*, jev-*, typesafe/<model>), LLM otherwise.
+	JudgeKind_JUDGE_KIND_UNSPECIFIED JudgeKind = 0
+	JudgeKind_JUDGE_KIND_LLM         JudgeKind = 1
+	// A decision model: one yes or no question per rubric, answered with a probability and no rationale.
+	// Only the rubric_based_final_response_quality_v1 and rubric_based_tool_use_quality_v1 metrics take one.
+	JudgeKind_JUDGE_KIND_DECISION JudgeKind = 2
+)
+
+// Enum value maps for JudgeKind.
+var (
+	JudgeKind_name = map[int32]string{
+		0: "JUDGE_KIND_UNSPECIFIED",
+		1: "JUDGE_KIND_LLM",
+		2: "JUDGE_KIND_DECISION",
+	}
+	JudgeKind_value = map[string]int32{
+		"JUDGE_KIND_UNSPECIFIED": 0,
+		"JUDGE_KIND_LLM":         1,
+		"JUDGE_KIND_DECISION":    2,
+	}
+)
+
+func (x JudgeKind) Enum() *JudgeKind {
+	p := new(JudgeKind)
+	*p = x
+	return p
+}
+
+func (x JudgeKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (JudgeKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_agentevals_api_v1alpha1_evaluation_proto_enumTypes[1].Descriptor()
+}
+
+func (JudgeKind) Type() protoreflect.EnumType {
+	return &file_agentevals_api_v1alpha1_evaluation_proto_enumTypes[1]
+}
+
+func (x JudgeKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use JudgeKind.Descriptor instead.
+func (JudgeKind) EnumDescriptor() ([]byte, []int) {
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{1}
+}
+
 type EvalStatus int32
 
 const (
@@ -115,11 +168,11 @@ func (x EvalStatus) String() string {
 }
 
 func (EvalStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_agentevals_api_v1alpha1_evaluation_proto_enumTypes[1].Descriptor()
+	return file_agentevals_api_v1alpha1_evaluation_proto_enumTypes[2].Descriptor()
 }
 
 func (EvalStatus) Type() protoreflect.EnumType {
-	return &file_agentevals_api_v1alpha1_evaluation_proto_enumTypes[1]
+	return &file_agentevals_api_v1alpha1_evaluation_proto_enumTypes[2]
 }
 
 func (x EvalStatus) Number() protoreflect.EnumNumber {
@@ -128,7 +181,7 @@ func (x EvalStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvalStatus.Descriptor instead.
 func (EvalStatus) EnumDescriptor() ([]byte, []int) {
-	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{1}
+	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP(), []int{2}
 }
 
 type ListMetricsRequest struct {
@@ -412,9 +465,12 @@ type BuiltinEvaluator struct {
 	Rubrics []*Rubric `protobuf:"bytes,7,rep,name=rubrics,proto3" json:"rubrics,omitempty"`
 	// API version the judge sends. Unset uses the SDK default.
 	// Empty sends none, for a Gemini judge_base_url that already has the version.
-	JudgeApiVersion *string `protobuf:"bytes,8,opt,name=judge_api_version,json=judgeApiVersion,proto3,oneof" json:"judge_api_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	JudgeApiVersion *string   `protobuf:"bytes,8,opt,name=judge_api_version,json=judgeApiVersion,proto3,oneof" json:"judge_api_version,omitempty"`
+	JudgeKind       JudgeKind `protobuf:"varint,9,opt,name=judge_kind,json=judgeKind,proto3,enum=agentevals.api.v1alpha1.JudgeKind" json:"judge_kind,omitempty"`
+	// LLM judge that explains the rubrics a decision model failed. Uses its provider's environment key.
+	ExplainFailuresWith string `protobuf:"bytes,10,opt,name=explain_failures_with,json=explainFailuresWith,proto3" json:"explain_failures_with,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *BuiltinEvaluator) Reset() {
@@ -499,6 +555,20 @@ func (x *BuiltinEvaluator) GetRubrics() []*Rubric {
 func (x *BuiltinEvaluator) GetJudgeApiVersion() string {
 	if x != nil && x.JudgeApiVersion != nil {
 		return *x.JudgeApiVersion
+	}
+	return ""
+}
+
+func (x *BuiltinEvaluator) GetJudgeKind() JudgeKind {
+	if x != nil {
+		return x.JudgeKind
+	}
+	return JudgeKind_JUDGE_KIND_UNSPECIFIED
+}
+
+func (x *BuiltinEvaluator) GetExplainFailuresWith() string {
+	if x != nil {
+		return x.ExplainFailuresWith
 	}
 	return ""
 }
@@ -1802,7 +1872,7 @@ const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"\vmax_rubrics\x18\x01 \x01(\x05R\n" +
 	"maxRubrics\x12&\n" +
 	"\x0fmax_text_length\x18\x02 \x01(\x05R\rmaxTextLength\x12\"\n" +
-	"\rmax_id_length\x18\x03 \x01(\x05R\vmaxIdLength\"\xa9\x03\n" +
+	"\rmax_id_length\x18\x03 \x01(\x05R\vmaxIdLength\"\xa0\x04\n" +
 	"\x10BuiltinEvaluator\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
 	"\tthreshold\x18\x02 \x01(\x01H\x00R\tthreshold\x88\x01\x01\x12\x1f\n" +
@@ -1812,7 +1882,11 @@ const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"\x0ecredential_ref\x18\x05 \x01(\tR\rcredentialRef\x12$\n" +
 	"\x0ejudge_base_url\x18\x06 \x01(\tR\fjudgeBaseUrl\x129\n" +
 	"\arubrics\x18\a \x03(\v2\x1f.agentevals.api.v1alpha1.RubricR\arubrics\x12/\n" +
-	"\x11judge_api_version\x18\b \x01(\tH\x01R\x0fjudgeApiVersion\x88\x01\x01B\f\n" +
+	"\x11judge_api_version\x18\b \x01(\tH\x01R\x0fjudgeApiVersion\x88\x01\x01\x12A\n" +
+	"\n" +
+	"judge_kind\x18\t \x01(\x0e2\".agentevals.api.v1alpha1.JudgeKindR\tjudgeKind\x122\n" +
+	"\x15explain_failures_with\x18\n" +
+	" \x01(\tR\x13explainFailuresWithB\f\n" +
 	"\n" +
 	"_thresholdB\x14\n" +
 	"\x12_judge_api_version\",\n" +
@@ -1937,7 +2011,11 @@ const file_agentevals_api_v1alpha1_evaluation_proto_rawDesc = "" +
 	"!TRAJECTORY_MATCH_TYPE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAJECTORY_MATCH_TYPE_EXACT\x10\x01\x12\"\n" +
 	"\x1eTRAJECTORY_MATCH_TYPE_IN_ORDER\x10\x02\x12#\n" +
-	"\x1fTRAJECTORY_MATCH_TYPE_ANY_ORDER\x10\x03*\x97\x01\n" +
+	"\x1fTRAJECTORY_MATCH_TYPE_ANY_ORDER\x10\x03*T\n" +
+	"\tJudgeKind\x12\x1a\n" +
+	"\x16JUDGE_KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eJUDGE_KIND_LLM\x10\x01\x12\x17\n" +
+	"\x13JUDGE_KIND_DECISION\x10\x02*\x97\x01\n" +
 	"\n" +
 	"EvalStatus\x12\x1b\n" +
 	"\x17EVAL_STATUS_UNSPECIFIED\x10\x00\x12\x16\n" +
@@ -1962,82 +2040,84 @@ func file_agentevals_api_v1alpha1_evaluation_proto_rawDescGZIP() []byte {
 	return file_agentevals_api_v1alpha1_evaluation_proto_rawDescData
 }
 
-var file_agentevals_api_v1alpha1_evaluation_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_agentevals_api_v1alpha1_evaluation_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_agentevals_api_v1alpha1_evaluation_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_agentevals_api_v1alpha1_evaluation_proto_goTypes = []any{
 	(TrajectoryMatchType)(0),           // 0: agentevals.api.v1alpha1.TrajectoryMatchType
-	(EvalStatus)(0),                    // 1: agentevals.api.v1alpha1.EvalStatus
-	(*ListMetricsRequest)(nil),         // 2: agentevals.api.v1alpha1.ListMetricsRequest
-	(*Metric)(nil),                     // 3: agentevals.api.v1alpha1.Metric
-	(*ListMetricsResponse)(nil),        // 4: agentevals.api.v1alpha1.ListMetricsResponse
-	(*RubricLimits)(nil),               // 5: agentevals.api.v1alpha1.RubricLimits
-	(*BuiltinEvaluator)(nil),           // 6: agentevals.api.v1alpha1.BuiltinEvaluator
-	(*Rubric)(nil),                     // 7: agentevals.api.v1alpha1.Rubric
-	(*CodeEvaluator)(nil),              // 8: agentevals.api.v1alpha1.CodeEvaluator
-	(*RemoteEvaluator)(nil),            // 9: agentevals.api.v1alpha1.RemoteEvaluator
-	(*Evaluator)(nil),                  // 10: agentevals.api.v1alpha1.Evaluator
-	(*EvalParams)(nil),                 // 11: agentevals.api.v1alpha1.EvalParams
-	(*ValidateEvalParamsRequest)(nil),  // 12: agentevals.api.v1alpha1.ValidateEvalParamsRequest
-	(*ValidateEvalParamsResponse)(nil), // 13: agentevals.api.v1alpha1.ValidateEvalParamsResponse
-	(*InvocationResult)(nil),           // 14: agentevals.api.v1alpha1.InvocationResult
-	(*MetricResult)(nil),               // 15: agentevals.api.v1alpha1.MetricResult
-	(*TurnRef)(nil),                    // 16: agentevals.api.v1alpha1.TurnRef
-	(*TraceResult)(nil),                // 17: agentevals.api.v1alpha1.TraceResult
-	(*RunResult)(nil),                  // 18: agentevals.api.v1alpha1.RunResult
-	(*EvaluateTracesRequest)(nil),      // 19: agentevals.api.v1alpha1.EvaluateTracesRequest
-	(*EvaluationProgress)(nil),         // 20: agentevals.api.v1alpha1.EvaluationProgress
-	(*GroupPerformance)(nil),           // 21: agentevals.api.v1alpha1.GroupPerformance
-	(*EvaluateTracesResponse)(nil),     // 22: agentevals.api.v1alpha1.EvaluateTracesResponse
-	nil,                                // 23: agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry
-	(*structpb.Struct)(nil),            // 24: google.protobuf.Struct
-	(GroupBy)(0),                       // 25: agentevals.api.v1alpha1.GroupBy
-	(*TraceInput)(nil),                 // 26: agentevals.api.v1alpha1.TraceInput
+	(JudgeKind)(0),                     // 1: agentevals.api.v1alpha1.JudgeKind
+	(EvalStatus)(0),                    // 2: agentevals.api.v1alpha1.EvalStatus
+	(*ListMetricsRequest)(nil),         // 3: agentevals.api.v1alpha1.ListMetricsRequest
+	(*Metric)(nil),                     // 4: agentevals.api.v1alpha1.Metric
+	(*ListMetricsResponse)(nil),        // 5: agentevals.api.v1alpha1.ListMetricsResponse
+	(*RubricLimits)(nil),               // 6: agentevals.api.v1alpha1.RubricLimits
+	(*BuiltinEvaluator)(nil),           // 7: agentevals.api.v1alpha1.BuiltinEvaluator
+	(*Rubric)(nil),                     // 8: agentevals.api.v1alpha1.Rubric
+	(*CodeEvaluator)(nil),              // 9: agentevals.api.v1alpha1.CodeEvaluator
+	(*RemoteEvaluator)(nil),            // 10: agentevals.api.v1alpha1.RemoteEvaluator
+	(*Evaluator)(nil),                  // 11: agentevals.api.v1alpha1.Evaluator
+	(*EvalParams)(nil),                 // 12: agentevals.api.v1alpha1.EvalParams
+	(*ValidateEvalParamsRequest)(nil),  // 13: agentevals.api.v1alpha1.ValidateEvalParamsRequest
+	(*ValidateEvalParamsResponse)(nil), // 14: agentevals.api.v1alpha1.ValidateEvalParamsResponse
+	(*InvocationResult)(nil),           // 15: agentevals.api.v1alpha1.InvocationResult
+	(*MetricResult)(nil),               // 16: agentevals.api.v1alpha1.MetricResult
+	(*TurnRef)(nil),                    // 17: agentevals.api.v1alpha1.TurnRef
+	(*TraceResult)(nil),                // 18: agentevals.api.v1alpha1.TraceResult
+	(*RunResult)(nil),                  // 19: agentevals.api.v1alpha1.RunResult
+	(*EvaluateTracesRequest)(nil),      // 20: agentevals.api.v1alpha1.EvaluateTracesRequest
+	(*EvaluationProgress)(nil),         // 21: agentevals.api.v1alpha1.EvaluationProgress
+	(*GroupPerformance)(nil),           // 22: agentevals.api.v1alpha1.GroupPerformance
+	(*EvaluateTracesResponse)(nil),     // 23: agentevals.api.v1alpha1.EvaluateTracesResponse
+	nil,                                // 24: agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry
+	(*structpb.Struct)(nil),            // 25: google.protobuf.Struct
+	(GroupBy)(0),                       // 26: agentevals.api.v1alpha1.GroupBy
+	(*TraceInput)(nil),                 // 27: agentevals.api.v1alpha1.TraceInput
 }
 var file_agentevals_api_v1alpha1_evaluation_proto_depIdxs = []int32{
-	3,  // 0: agentevals.api.v1alpha1.ListMetricsResponse.metrics:type_name -> agentevals.api.v1alpha1.Metric
-	5,  // 1: agentevals.api.v1alpha1.ListMetricsResponse.rubric_limits:type_name -> agentevals.api.v1alpha1.RubricLimits
+	4,  // 0: agentevals.api.v1alpha1.ListMetricsResponse.metrics:type_name -> agentevals.api.v1alpha1.Metric
+	6,  // 1: agentevals.api.v1alpha1.ListMetricsResponse.rubric_limits:type_name -> agentevals.api.v1alpha1.RubricLimits
 	0,  // 2: agentevals.api.v1alpha1.BuiltinEvaluator.trajectory_match_type:type_name -> agentevals.api.v1alpha1.TrajectoryMatchType
-	7,  // 3: agentevals.api.v1alpha1.BuiltinEvaluator.rubrics:type_name -> agentevals.api.v1alpha1.Rubric
-	24, // 4: agentevals.api.v1alpha1.CodeEvaluator.config:type_name -> google.protobuf.Struct
-	24, // 5: agentevals.api.v1alpha1.RemoteEvaluator.config:type_name -> google.protobuf.Struct
-	6,  // 6: agentevals.api.v1alpha1.Evaluator.builtin:type_name -> agentevals.api.v1alpha1.BuiltinEvaluator
-	8,  // 7: agentevals.api.v1alpha1.Evaluator.code:type_name -> agentevals.api.v1alpha1.CodeEvaluator
-	9,  // 8: agentevals.api.v1alpha1.Evaluator.remote:type_name -> agentevals.api.v1alpha1.RemoteEvaluator
-	10, // 9: agentevals.api.v1alpha1.EvalParams.evaluators:type_name -> agentevals.api.v1alpha1.Evaluator
-	25, // 10: agentevals.api.v1alpha1.EvalParams.group_by:type_name -> agentevals.api.v1alpha1.GroupBy
-	11, // 11: agentevals.api.v1alpha1.ValidateEvalParamsRequest.params:type_name -> agentevals.api.v1alpha1.EvalParams
-	11, // 12: agentevals.api.v1alpha1.ValidateEvalParamsResponse.params:type_name -> agentevals.api.v1alpha1.EvalParams
-	1,  // 13: agentevals.api.v1alpha1.InvocationResult.status:type_name -> agentevals.api.v1alpha1.EvalStatus
-	1,  // 14: agentevals.api.v1alpha1.MetricResult.eval_status:type_name -> agentevals.api.v1alpha1.EvalStatus
-	14, // 15: agentevals.api.v1alpha1.MetricResult.per_invocation:type_name -> agentevals.api.v1alpha1.InvocationResult
-	24, // 16: agentevals.api.v1alpha1.MetricResult.details:type_name -> google.protobuf.Struct
-	15, // 17: agentevals.api.v1alpha1.TraceResult.metric_results:type_name -> agentevals.api.v1alpha1.MetricResult
-	24, // 18: agentevals.api.v1alpha1.TraceResult.performance_metrics:type_name -> google.protobuf.Struct
-	16, // 19: agentevals.api.v1alpha1.TraceResult.turn_refs:type_name -> agentevals.api.v1alpha1.TurnRef
-	17, // 20: agentevals.api.v1alpha1.RunResult.trace_results:type_name -> agentevals.api.v1alpha1.TraceResult
-	24, // 21: agentevals.api.v1alpha1.RunResult.performance_metrics:type_name -> google.protobuf.Struct
-	26, // 22: agentevals.api.v1alpha1.EvaluateTracesRequest.traces:type_name -> agentevals.api.v1alpha1.TraceInput
-	24, // 23: agentevals.api.v1alpha1.EvaluateTracesRequest.adk_eval_set:type_name -> google.protobuf.Struct
-	11, // 24: agentevals.api.v1alpha1.EvaluateTracesRequest.params:type_name -> agentevals.api.v1alpha1.EvalParams
-	23, // 25: agentevals.api.v1alpha1.EvaluateTracesRequest.credential_refs:type_name -> agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry
-	24, // 26: agentevals.api.v1alpha1.GroupPerformance.performance_metrics:type_name -> google.protobuf.Struct
-	24, // 27: agentevals.api.v1alpha1.GroupPerformance.trace_metadata:type_name -> google.protobuf.Struct
-	20, // 28: agentevals.api.v1alpha1.EvaluateTracesResponse.progress:type_name -> agentevals.api.v1alpha1.EvaluationProgress
-	21, // 29: agentevals.api.v1alpha1.EvaluateTracesResponse.performance:type_name -> agentevals.api.v1alpha1.GroupPerformance
-	17, // 30: agentevals.api.v1alpha1.EvaluateTracesResponse.trace_result:type_name -> agentevals.api.v1alpha1.TraceResult
-	18, // 31: agentevals.api.v1alpha1.EvaluateTracesResponse.done:type_name -> agentevals.api.v1alpha1.RunResult
-	24, // 32: agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry.value:type_name -> google.protobuf.Struct
-	2,  // 33: agentevals.api.v1alpha1.EvaluationService.ListMetrics:input_type -> agentevals.api.v1alpha1.ListMetricsRequest
-	19, // 34: agentevals.api.v1alpha1.EvaluationService.EvaluateTraces:input_type -> agentevals.api.v1alpha1.EvaluateTracesRequest
-	12, // 35: agentevals.api.v1alpha1.EvaluationService.ValidateEvalParams:input_type -> agentevals.api.v1alpha1.ValidateEvalParamsRequest
-	4,  // 36: agentevals.api.v1alpha1.EvaluationService.ListMetrics:output_type -> agentevals.api.v1alpha1.ListMetricsResponse
-	22, // 37: agentevals.api.v1alpha1.EvaluationService.EvaluateTraces:output_type -> agentevals.api.v1alpha1.EvaluateTracesResponse
-	13, // 38: agentevals.api.v1alpha1.EvaluationService.ValidateEvalParams:output_type -> agentevals.api.v1alpha1.ValidateEvalParamsResponse
-	36, // [36:39] is the sub-list for method output_type
-	33, // [33:36] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	8,  // 3: agentevals.api.v1alpha1.BuiltinEvaluator.rubrics:type_name -> agentevals.api.v1alpha1.Rubric
+	1,  // 4: agentevals.api.v1alpha1.BuiltinEvaluator.judge_kind:type_name -> agentevals.api.v1alpha1.JudgeKind
+	25, // 5: agentevals.api.v1alpha1.CodeEvaluator.config:type_name -> google.protobuf.Struct
+	25, // 6: agentevals.api.v1alpha1.RemoteEvaluator.config:type_name -> google.protobuf.Struct
+	7,  // 7: agentevals.api.v1alpha1.Evaluator.builtin:type_name -> agentevals.api.v1alpha1.BuiltinEvaluator
+	9,  // 8: agentevals.api.v1alpha1.Evaluator.code:type_name -> agentevals.api.v1alpha1.CodeEvaluator
+	10, // 9: agentevals.api.v1alpha1.Evaluator.remote:type_name -> agentevals.api.v1alpha1.RemoteEvaluator
+	11, // 10: agentevals.api.v1alpha1.EvalParams.evaluators:type_name -> agentevals.api.v1alpha1.Evaluator
+	26, // 11: agentevals.api.v1alpha1.EvalParams.group_by:type_name -> agentevals.api.v1alpha1.GroupBy
+	12, // 12: agentevals.api.v1alpha1.ValidateEvalParamsRequest.params:type_name -> agentevals.api.v1alpha1.EvalParams
+	12, // 13: agentevals.api.v1alpha1.ValidateEvalParamsResponse.params:type_name -> agentevals.api.v1alpha1.EvalParams
+	2,  // 14: agentevals.api.v1alpha1.InvocationResult.status:type_name -> agentevals.api.v1alpha1.EvalStatus
+	2,  // 15: agentevals.api.v1alpha1.MetricResult.eval_status:type_name -> agentevals.api.v1alpha1.EvalStatus
+	15, // 16: agentevals.api.v1alpha1.MetricResult.per_invocation:type_name -> agentevals.api.v1alpha1.InvocationResult
+	25, // 17: agentevals.api.v1alpha1.MetricResult.details:type_name -> google.protobuf.Struct
+	16, // 18: agentevals.api.v1alpha1.TraceResult.metric_results:type_name -> agentevals.api.v1alpha1.MetricResult
+	25, // 19: agentevals.api.v1alpha1.TraceResult.performance_metrics:type_name -> google.protobuf.Struct
+	17, // 20: agentevals.api.v1alpha1.TraceResult.turn_refs:type_name -> agentevals.api.v1alpha1.TurnRef
+	18, // 21: agentevals.api.v1alpha1.RunResult.trace_results:type_name -> agentevals.api.v1alpha1.TraceResult
+	25, // 22: agentevals.api.v1alpha1.RunResult.performance_metrics:type_name -> google.protobuf.Struct
+	27, // 23: agentevals.api.v1alpha1.EvaluateTracesRequest.traces:type_name -> agentevals.api.v1alpha1.TraceInput
+	25, // 24: agentevals.api.v1alpha1.EvaluateTracesRequest.adk_eval_set:type_name -> google.protobuf.Struct
+	12, // 25: agentevals.api.v1alpha1.EvaluateTracesRequest.params:type_name -> agentevals.api.v1alpha1.EvalParams
+	24, // 26: agentevals.api.v1alpha1.EvaluateTracesRequest.credential_refs:type_name -> agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry
+	25, // 27: agentevals.api.v1alpha1.GroupPerformance.performance_metrics:type_name -> google.protobuf.Struct
+	25, // 28: agentevals.api.v1alpha1.GroupPerformance.trace_metadata:type_name -> google.protobuf.Struct
+	21, // 29: agentevals.api.v1alpha1.EvaluateTracesResponse.progress:type_name -> agentevals.api.v1alpha1.EvaluationProgress
+	22, // 30: agentevals.api.v1alpha1.EvaluateTracesResponse.performance:type_name -> agentevals.api.v1alpha1.GroupPerformance
+	18, // 31: agentevals.api.v1alpha1.EvaluateTracesResponse.trace_result:type_name -> agentevals.api.v1alpha1.TraceResult
+	19, // 32: agentevals.api.v1alpha1.EvaluateTracesResponse.done:type_name -> agentevals.api.v1alpha1.RunResult
+	25, // 33: agentevals.api.v1alpha1.EvaluateTracesRequest.CredentialRefsEntry.value:type_name -> google.protobuf.Struct
+	3,  // 34: agentevals.api.v1alpha1.EvaluationService.ListMetrics:input_type -> agentevals.api.v1alpha1.ListMetricsRequest
+	20, // 35: agentevals.api.v1alpha1.EvaluationService.EvaluateTraces:input_type -> agentevals.api.v1alpha1.EvaluateTracesRequest
+	13, // 36: agentevals.api.v1alpha1.EvaluationService.ValidateEvalParams:input_type -> agentevals.api.v1alpha1.ValidateEvalParamsRequest
+	5,  // 37: agentevals.api.v1alpha1.EvaluationService.ListMetrics:output_type -> agentevals.api.v1alpha1.ListMetricsResponse
+	23, // 38: agentevals.api.v1alpha1.EvaluationService.EvaluateTraces:output_type -> agentevals.api.v1alpha1.EvaluateTracesResponse
+	14, // 39: agentevals.api.v1alpha1.EvaluationService.ValidateEvalParams:output_type -> agentevals.api.v1alpha1.ValidateEvalParamsResponse
+	37, // [37:40] is the sub-list for method output_type
+	34, // [34:37] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_agentevals_api_v1alpha1_evaluation_proto_init() }
@@ -2071,7 +2151,7 @@ func file_agentevals_api_v1alpha1_evaluation_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agentevals_api_v1alpha1_evaluation_proto_rawDesc), len(file_agentevals_api_v1alpha1_evaluation_proto_rawDesc)),
-			NumEnums:      2,
+			NumEnums:      3,
 			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,

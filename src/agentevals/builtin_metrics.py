@@ -38,28 +38,23 @@ from .config import (
     MAX_RUBRIC_ID_LENGTH,
     MAX_RUBRIC_TEXT_LENGTH,
     MAX_RUBRICS_PER_INVOCATION,
+    METRICS_NEEDING_LLM,
     RUBRIC_METRIC_TYPES,
     judge_kind,
     keyed_openai_classes,
 )
+from .decision_judges import DecisionRubricEvaluator, DecisionRubricScore, build_classifier
 from .resolvers import get_resolved_credential
 
 logger = logging.getLogger(__name__)
+
+_DECISION_DETAIL_FIELDS = {"probability", "confidence", "refused", "rationale_by", "explainer_disagrees"}
 
 METRICS_NEEDING_EXPECTED = {
     "tool_trajectory_avg_score",
     "response_match_score",
     "response_evaluation_score",
     "final_response_match_v2",
-}
-
-METRICS_NEEDING_LLM = {
-    "final_response_match_v2",
-    "rubric_based_final_response_quality_v1",
-    "hallucinations_v1",
-    "rubric_based_tool_use_quality_v1",
-    "rubric_based_multi_turn_trajectory_quality_v1",
-    "per_turn_user_simulator_quality_v1",
 }
 
 # ADK judges these once on the last invocation with the whole conversation as context, using only
@@ -447,12 +442,17 @@ def extract_rubric_details(
     """
 
     def _score(rubric_score: Any, texts: dict[str, str]) -> dict[str, Any]:
-        return {
+        out = {
             "rubric_id": rubric_score.rubric_id,
             "rubric_text": texts.get(rubric_score.rubric_id, ""),
             "score": rubric_score.score,
             "rationale": rubric_score.rationale,
         }
+        if isinstance(rubric_score, DecisionRubricScore):
+            out.update(rubric_score.model_dump(include=_DECISION_DETAIL_FIELDS, exclude_none=True))
+            if not rubric_score.refused:
+                out.pop("refused", None)
+        return out
 
     overall_texts = _rubric_texts(criterion_rubrics or [])
     disagreeing: list[str] = []
@@ -820,6 +820,8 @@ async def evaluate_builtin_metric(
     rubrics: list[str | Rubric] | None = None,
     case_rubrics: list[Rubric] | None = None,
     model_calls: list[list[InvocationEvent]] | None = None,
+    decision_backend: tuple[str, str] | None = None,
+    explain_failures_with: str | None = None,
 ):
     """Evaluate a built-in metric. Case rubrics apply to every invocation;
     invocation rubrics apply by position, with their ADK types unchanged.
@@ -864,8 +866,6 @@ async def evaluate_builtin_metric(
             )
 
     try:
-        eval_metric = build_eval_metric(metric_name, judge_model, threshold, rubrics=rubrics, match_type=match_type)
-
         api_key = None
         if credential_ref:
             api_key = get_resolved_credential(credential_ref)
@@ -877,9 +877,31 @@ async def evaluate_builtin_metric(
                         f"which is missing or empty in the run's credentialRefs."
                     ),
                 )
-        evaluator: Evaluator = await asyncio.to_thread(
-            _prepare_evaluator, eval_metric, api_key, judge_base_url, judge_api_version
-        )
+
+        decision_judge: DecisionRubricEvaluator | None = None
+        if decision_backend:
+            # The ADK evaluator only selects rubrics here, so it gets the default judge, which it never calls.
+            eval_metric = build_eval_metric(metric_name, None, threshold, rubrics=rubrics)
+            # Both load ADK modules on first use, which takes long enough to stall the event loop.
+            rubric_evaluator = await asyncio.to_thread(get_evaluator, eval_metric)
+            # A run's base URL is honored only with its key, so an environment key never goes to a configured host.
+            classifier = await asyncio.to_thread(
+                build_classifier, *decision_backend, api_key=api_key, base_url=judge_base_url if api_key else None
+            )
+            decision_judge = DecisionRubricEvaluator(
+                rubric_evaluator,
+                classifier,
+                metric_name=metric_name,
+                threshold=eval_metric.threshold,
+                explain_with=explain_failures_with,
+                retry=decision_backend[0] == "gemini",
+            )
+            evaluator = decision_judge
+        else:
+            eval_metric = build_eval_metric(metric_name, judge_model, threshold, rubrics=rubrics, match_type=match_type)
+            evaluator = await asyncio.to_thread(
+                _prepare_evaluator, eval_metric, api_key, judge_base_url, judge_api_version
+            )
 
         calls = model_calls or [[] for _ in actual_invocations]
         actual_invocations = _enrich_app_details(
@@ -908,8 +930,15 @@ async def evaluate_builtin_metric(
             details = extract_trajectory_details(eval_result)
         elif metric_name in RUBRIC_METRIC_TYPES or has_rubric_scores(eval_result):
             details = extract_rubric_details(eval_result, rubric_objects, RUBRIC_METRIC_TYPES.get(metric_name))
-            if rubric_warnings or "warnings" in details:
-                details["warnings"] = [*rubric_warnings, *details.get("warnings", [])]
+            if decision_judge is not None:
+                details["judge"] = {"kind": "decision", "model": judge_model}
+                if explain_failures_with:
+                    details["judge"]["explain_failures_with"] = explain_failures_with
+                for index, error in decision_judge.errors.items():
+                    details["per_invocation"][index]["error"] = error
+            judge_warnings = decision_judge.warnings if decision_judge else []
+            if rubric_warnings or judge_warnings or "warnings" in details:
+                details["warnings"] = [*rubric_warnings, *details.get("warnings", []), *judge_warnings]
 
         return MetricResult(
             metric_name=metric_name,

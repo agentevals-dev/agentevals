@@ -253,7 +253,10 @@ def create_server(server_url: str | None = None, **fastmcp_kwargs: Any) -> FastM
                 "tool_trajectory_avg_score" and "response_match_score".
             judge_model: LLM model name for judge-based metrics, for example
                 "gemini-2.5-flash" or "gemini-2.0-flash". Required by metrics
-                like "hallucinations_v1" and "final_response_match_v2".
+                like "hallucinations_v1" and "final_response_match_v2". The
+                rubric_based_final_response_quality_v1 and
+                rubric_based_tool_use_quality_v1 metrics also take a decision
+                model such as "gemini-decision-2".
             threshold: Score threshold for PASS/FAIL classification, between
                 0.0 and 1.0. Metric scores below this value are marked FAILED.
             eval_config_file: Absolute path to an eval config YAML file that
@@ -447,8 +450,9 @@ def create_server(server_url: str | None = None, **fastmcp_kwargs: Any) -> FastM
             eval_set_id: A label for the eval set built from the golden session.
                 Any string is accepted. If omitted, a default is generated from
                 the golden session ID.
-            judge_model: Optional LLM judge model override for judge-based
-                built-in evaluators.
+            judge_model: Optional judge model override for judge-based
+                built-in evaluators: an LLM, or a decision model such as
+                "gemini-decision-2" for the rubric metrics.
             threshold: Optional pass/fail threshold override for built-in
                 evaluators.
             trajectory_match_type: Optional match type override for

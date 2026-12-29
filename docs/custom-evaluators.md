@@ -102,6 +102,8 @@ Each evaluator entry in the `evaluators` list uses the following fields. The `ty
 | `credential_ref` | no | | Name of a credential the judge key is resolved from (API runs) |
 | `judge_base_url` | no | | Base URL of the judge endpoint. Applies only with `credential_ref`. See [Judge endpoint](#judge-endpoint) |
 | `judge_api_version` | no | SDK default | API version of the judge endpoint. Applies only with `credential_ref`. See [Judge endpoint](#judge-endpoint) |
+| `judge_kind` | no | from `judge_model` | `llm` or `decision`. See [Decision model judges](#decision-model-judges) |
+| `explain_failures_with` | no | | LLM judge that explains the rubrics a decision model failed. See [Decision model judges](#decision-model-judges) |
 
 Each of these metrics requires an applicable rubric for each evaluated invocation, from the config, the matched eval case or that invocation. Its result carries `details.per_invocation[].rubric_scores` and `details.overall_rubric_scores`, one entry per rubric id with its text, its score and the judge's rationale. The text comes from the rubrics in effect for that invocation. It is empty when no rubric with text has that id, and in the overall entry when the judged invocations give the id different text. In that case, `details.warnings` names the id. Untyped case/invocation rubrics are listed in `details.warnings`; other types are ignored as in ADK, so response and tool-use properties can share one eval set. Config rubrics are not filtered by type. Invalid or empty effective rubric sets report an error before any judge call. Scores, aggregation and explanations follow ADK.
 
@@ -148,6 +150,39 @@ evaluators:
 ```
 
 Only a Gemini judge accepts an empty `judge_api_version`. The config is refused if another judge model sets it.
+
+#### Decision model judges
+
+A decision model answers a yes or no question with a probability and writes no text. For the rubric metrics this is much cheaper and faster than an LLM judge, with similar accuracy. `rubric_based_final_response_quality_v1` and `rubric_based_tool_use_quality_v1` accept one. Other metrics refuse it when the config loads.
+
+```yaml
+evaluators:
+  - name: rubric_based_final_response_quality_v1
+    type: builtin
+    judge_model: gemini-decision-2
+    explain_failures_with: gemini-3.5-flash-lite   # optional
+    rubrics:
+      - The response names every Helm release the tool returned.
+      - The response gives the namespace of every release.
+```
+
+| `judge_model` | Provider | Key |
+|---|---|---|
+| `gemini-decision-2`, `gemini-decision-1` | Gemini Decisions | `GOOGLE_API_KEY` |
+| `jev-latest` or `typesafe/<model>` | TypeSafe | `TYPESAFE_API_KEY` |
+| `openai/gpt-6-luna` with `judge_kind: decision` | OpenAI Decisions | `OPENAI_API_KEY` |
+
+An OpenAI id reads like a chat model, so it needs `judge_kind: decision`. On the command line, use `--judge-model`, `--judge-kind` and `--explain-failures-with`. A run can mix them with metrics that take no judge, such as `tool_trajectory_avg_score`. With `credential_ref`, the decision model uses the run's key, and `judge_base_url` applies as for an LLM judge.
+
+The decision model sees the same turn an LLM judge does: the user message, tool calls with their results, the tool list and, for the final response metric, the agent's instructions and the final response. As with an LLM judge, each invocation is judged on its own, without the earlier turns (see [Rubrics](eval-set-format.md#rubrics)). Scores combine the same way as with an LLM judge: the metric score is the mean of every rubric score across the scored invocations.
+
+How results differ from an LLM judge:
+
+* Each rubric scores 1 when the probability is 0.5 or more, else 0. Each rubric entry in `details` adds `probability`, and `confidence` when the model reports one.
+* `rationale` is empty. With `explain_failures_with`, one LLM call per invocation explains the rubrics that scored 0, and the entry adds `rationale_by`. `explainer_disagrees` is true when that LLM judge found the rubric met. The score stays the decision model's. The explaining judge uses its provider's key from the environment, never `credential_ref`. Rubrics it could not explain are counted in `details.warnings`.
+* An invocation is `NOT_EVALUATED` when the model refuses a rubric, which then has `refused: true` and no score, or when its call fails, with the error in that invocation's `error`. The other invocations are still scored, and `details.warnings` names the ones left out. Gemini calls are retried on rate limits, timeouts and server errors. A turn longer than the model's input limit (262,144 tokens for `gemini-decision-2`) fails.
+* A rubric the turn cannot answer usually scores 0. Refusals are rare.
+* A wrong answer can come with a high probability, so a low probability is not a reliable sign of an error.
 
 ### `type: code` (local scripts)
 
