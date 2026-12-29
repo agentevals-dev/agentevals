@@ -145,7 +145,7 @@ export const DashboardView: React.FC = () => {
       <div className="header">
         <h1 className="title">Evaluation Results</h1>
         <div style={{ display: 'flex', gap: '8px' }}>
-          {state.annotationQueues.some(q => q.items.length > 0) && (
+          {state.annotationQueues.some(q => q.sessionIds.length > 0) && (
             <button
               onClick={() => actions.setCurrentView('annotation-queue')}
               style={{

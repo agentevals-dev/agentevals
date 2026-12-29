@@ -198,7 +198,7 @@ export const UploadView: React.FC = () => {
       <div className="header">
         <div className="header-nav">
           <div style={{ display: 'flex', gap: '8px' }}>
-            {state.annotationQueues.some(q => q.items.length > 0) && (
+            {state.annotationQueues.some(q => q.sessionIds.length > 0) && (
               <button
                 className="nav-button"
                 onClick={() => actions.setCurrentView('annotation-queue')}

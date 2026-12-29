@@ -394,7 +394,7 @@ export const TraceTable: React.FC<TraceTableProps> = ({
         if (!annotation) {
           return <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>—</span>;
         }
-        const looksCorrect = annotation.firstPass === 'looks_correct';
+        const looksCorrect = annotation.label === 'looks_correct';
         const isAnnotationExpanded = expandedAnnotationKeys.includes(record.traceId);
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>

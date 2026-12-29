@@ -101,7 +101,7 @@ export const InspectorHeader: React.FC<InspectorHeaderProps> = ({
       </div>
 
       <div css={rightSectionStyles}>
-        {state.annotationQueues.some(q => q.items.length > 0) && (
+        {state.annotationQueues.some(q => q.sessionIds.length > 0) && (
           <button
             onClick={() => actions.setCurrentView('annotation-queue')}
             css={css`

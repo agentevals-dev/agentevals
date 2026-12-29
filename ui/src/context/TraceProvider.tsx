@@ -2,10 +2,10 @@ import React, { useState, useMemo, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { TraceContext } from './TraceContext';
 import type { TraceState } from './TraceContext';
-import type { ViewType, EvalConfig, EvalSet, EvalSetMetadata, EvalCase, AnnotationQueue, Annotation } from '../lib/types';
-import { isComplete, primaryTraceId, sessionId, startedAtIso, totalTokens } from '../lib/liveSessions';
+import type { ViewType, EvalConfig, EvalSet, EvalSetMetadata, EvalCase, Annotation } from '../lib/types';
+import { isComplete } from '../lib/liveSessions';
 import type { Session } from '../lib/liveSessions';
-import { evaluateTracesStreaming, convertTraces, getConfig, healthCheck, loadMetrics } from '../api/client';
+import { evaluateTracesStreaming, convertTraces, getConfig, healthCheck, listAnnotationQueues, loadMetrics } from '../api/client';
 import { buildEvalConfig } from '../lib/eval-config';
 
 interface TraceProviderProps {
@@ -48,6 +48,9 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
       .catch(() => {});
     healthCheck()
       .then((data) => setState((prev) => ({ ...prev, version: data.version ?? null })))
+      .catch(() => {});
+    listAnnotationQueues()
+      .then((annotationQueues) => setState((prev) => ({ ...prev, annotationQueues })))
       .catch(() => {});
   }, []);
 
@@ -313,54 +316,9 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           currentView: 'upload',
         })),
 
-      createAnnotationQueue: (name: string) => {
-        const id = `queue_${Date.now()}`;
-        const queue: AnnotationQueue = {
-          id,
-          name,
-          items: [],
-          createdAt: new Date().toISOString(),
-        };
-        setState((prev) => ({ ...prev, annotationQueues: [...prev.annotationQueues, queue] }));
-        return id;
-      },
-
-      addToAnnotationQueue: (queueId: string, session: Session) => {
-        setState((prev) => {
-          const queues = prev.annotationQueues.map((q) => {
-            const id = sessionId(session);
-            if (q.id !== queueId) return q;
-            if (q.items.some((item) => item.sessionId === id)) return q;
-            const tokenCount = totalTokens(session.summary?.totals?.usage);
-            const newItem = {
-              sessionId: id,
-              traceId: primaryTraceId(session),
-              agentName: session.summary?.agent || undefined,
-              startTime: startedAtIso(session),
-              model: session.summary?.models[0],
-              totalTokens: tokenCount > 0 ? tokenCount : undefined,
-              session,
-            };
-            return { ...q, items: [...q.items, newItem] };
-          });
-          return { ...prev, annotationQueues: queues };
-        });
-      },
-
-      annotateQueueItem: (queueId: string, sessionId: string, annotation: Annotation) => {
-        setState((prev) => ({
-          ...prev,
-          annotationQueues: prev.annotationQueues.map((q) =>
-            q.id === queueId
-              ? {
-                  ...q,
-                  items: q.items.map((item) =>
-                    item.sessionId === sessionId ? { ...item, annotation } : item
-                  ),
-                }
-              : q
-          ),
-        }));
+      refreshAnnotationQueues: async () => {
+        const annotationQueues = await listAnnotationQueues();
+        setState((prev) => ({ ...prev, annotationQueues }));
       },
 
       setCurrentAnnotationQueueId: (id: string | null) =>

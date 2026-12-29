@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { message } from 'antd';
 import { useTraceContext } from '../../context/TraceContext';
 import { SessionCard } from './SessionCard';
 import { config } from '../../config';
-import { getConfig } from '../../api/client';
+import { addQueueItem, createAnnotationQueue, getConfig } from '../../api/client';
 import { decodeFrame, isComplete, primaryTraceId, sessionId, startedAtMs } from '../../lib/liveSessions';
 import type { Session } from '../../lib/liveSessions';
 
@@ -19,22 +20,30 @@ export function LiveStreamingView() {
     getConfig().then(cfg => setOtlpPorts(cfg.otlp ?? null)).catch(() => {});
   }, []);
 
-  const totalQueuedSessions = state.annotationQueues.reduce((sum, q) => sum + q.items.length, 0);
+  const totalQueuedSessions = state.annotationQueues.reduce((sum, q) => sum + q.sessionIds.length, 0);
 
-  const handleAddToQueue = (session: Session, queueId: string) => {
-    actions.addToAnnotationQueue(queueId, session);
-    actions.setCurrentAnnotationQueueId(queueId);
+  const handleAddToQueue = async (session: Session, queueId: string) => {
+    try {
+      await addQueueItem(queueId, sessionId(session));
+      actions.setCurrentAnnotationQueueId(queueId);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : 'Failed to add the session to the queue');
+    }
+    await actions.refreshAnnotationQueues().catch(() => {});
   };
 
-  const handleCreateAndAddToQueue = (session: Session, name: string) => {
-    const id = actions.createAnnotationQueue(name);
-    actions.addToAnnotationQueue(id, session);
-    actions.setCurrentAnnotationQueueId(id);
+  const handleCreateAndAddToQueue = async (session: Session, name: string) => {
+    try {
+      const queue = await createAnnotationQueue(name);
+      await handleAddToQueue(session, queue.queueId);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : 'Failed to create the queue');
+    }
   };
 
   const getQueueNamesForSession = (id: string): string[] =>
     state.annotationQueues
-      .filter(q => q.items.some(item => item.sessionId === id))
+      .filter(q => q.sessionIds.includes(id))
       .map(q => q.name);
 
   const eventSourceRef = useRef<EventSource | null>(null);

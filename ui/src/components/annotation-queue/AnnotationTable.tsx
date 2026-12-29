@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
-import { Table } from 'antd';
+import { Popconfirm, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { css } from '@emotion/react';
-import { Clock, User, Cpu, MessageSquare, ChevronRight, ChevronDown } from 'lucide-react';
+import { Clock, User, Cpu, MessageSquare, ChevronRight, ChevronDown, Trash2 } from 'lucide-react';
 import type { AnnotationQueueItem } from '../../lib/types';
-import { TurnMessages } from '../streaming/LiveConversationPanel';
+import { startedAtIso, totalTokens } from '../../lib/liveSessions';
+import { SavedConversation } from './SavedConversation';
 
 interface AnnotationTableProps {
+  queueId: string;
   items: AnnotationQueueItem[];
-  selectedSessionId: string | null;
-  onSelectSession: (sessionId: string) => void;
+  onSelectItem: (itemId: string) => void;
   selectedGoldenId: string | null;
-  onSelectGolden: (sessionId: string) => void;
+  onSelectGolden: (itemId: string) => void;
+  onRemoveItem: (itemId: string) => Promise<void>;
 }
 
 const tableStyle = css`
@@ -56,11 +58,6 @@ const tableStyle = css`
       border-left-color: var(--accent-primary);
       outline-color: var(--accent-primary);
       background: transparent !important;
-    }
-
-    &.selected-row {
-      border-left-color: #7C3AED;
-      outline-color: #7C3AED;
     }
   }
 
@@ -108,22 +105,25 @@ const tableStyle = css`
   }
 `;
 
+const turnCount = (item: AnnotationQueueItem) => item.summary.totals?.turns ?? 0;
+
 export const AnnotationTable: React.FC<AnnotationTableProps> = ({
+  queueId,
   items,
-  selectedSessionId,
-  onSelectSession,
+  onSelectItem,
   selectedGoldenId,
   onSelectGolden,
+  onRemoveItem,
 }) => {
   const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
 
   const columns: ColumnsType<AnnotationQueueItem> = [
     {
       title: 'Start Time',
-      dataIndex: 'startTime',
       key: 'startTime',
       width: 180,
-      render: (startTime: string | undefined) => {
+      render: (_: unknown, { summary }: AnnotationQueueItem) => {
+        const startTime = startedAtIso(summary);
         if (!startTime) return <span style={{ color: 'var(--text-tertiary)', fontSize: 12 }}>—</span>;
         return (
           <div className="cell-with-icon">
@@ -138,13 +138,12 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
     },
     {
       title: 'Agent Name',
-      dataIndex: 'agentName',
       key: 'agentName',
       width: 150,
-      render: (name: string | undefined) => (
+      render: (_: unknown, { summary }: AnnotationQueueItem) => (
         <div className="cell-with-icon">
           <User size={14} />
-          <span style={{ fontSize: 13 }}>{name || '—'}</span>
+          <span style={{ fontSize: 13 }}>{summary.agent || '—'}</span>
         </div>
       ),
     },
@@ -164,9 +163,9 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
       key: 'conversation',
       width: 280,
       render: (_: unknown, record: AnnotationQueueItem) => {
-        const numTurns = record.session.turns.length;
-        const isExpanded = expandedRowKeys.includes(record.sessionId);
-        const firstUserInput = record.session.summary?.firstUserText ?? '';
+        const numTurns = turnCount(record);
+        const isExpanded = expandedRowKeys.includes(record.itemId);
+        const firstUserInput = record.summary.firstUserText ?? '';
 
         if (numTurns > 1) {
           return (
@@ -175,8 +174,8 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
                 onClick={(e) => {
                   e.stopPropagation();
                   setExpandedRowKeys(isExpanded
-                    ? expandedRowKeys.filter(k => k !== record.sessionId)
-                    : [...expandedRowKeys, record.sessionId]);
+                    ? expandedRowKeys.filter(k => k !== record.itemId)
+                    : [...expandedRowKeys, record.itemId]);
                 }}
                 style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }}
               >
@@ -198,26 +197,27 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
     },
     {
       title: 'Model',
-      dataIndex: 'model',
       key: 'model',
       width: 150,
-      render: (model: string | undefined) => (
+      render: (_: unknown, { summary }: AnnotationQueueItem) => (
         <div className="cell-with-icon">
           <Cpu size={14} />
-          <span style={{ fontSize: 12 }}>{model || '—'}</span>
+          <span style={{ fontSize: 12 }}>{summary.models[0] || '—'}</span>
         </div>
       ),
     },
     {
       title: 'Tokens',
-      dataIndex: 'totalTokens',
       key: 'totalTokens',
       width: 100,
-      render: (tokens: number | undefined) => (
-        <span style={{ fontSize: 12, color: tokens ? '#10b981' : 'var(--text-tertiary)' }}>
-          {tokens ? tokens.toLocaleString() : '—'}
-        </span>
-      ),
+      render: (_: unknown, { summary }: AnnotationQueueItem) => {
+        const tokens = totalTokens(summary.totals?.usage);
+        return (
+          <span style={{ fontSize: 12, color: tokens ? '#10b981' : 'var(--text-tertiary)' }}>
+            {tokens ? tokens.toLocaleString() : '—'}
+          </span>
+        );
+      },
     },
     {
       title: 'Annotated',
@@ -231,7 +231,7 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
         }
         return (
           <span style={{ fontSize: '18px', lineHeight: 1 }}>
-            {record.annotation.firstPass === 'looks_correct' ? '👍' : '👎'}
+            {record.annotation.label === 'looks_correct' ? '👍' : '👎'}
           </span>
         );
       },
@@ -241,13 +241,13 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
       key: 'evalset',
       width: 130,
       render: (_: unknown, record: AnnotationQueueItem) => {
-        const isGolden = selectedGoldenId === record.sessionId;
-        if (record.session.turns.length === 0) return <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>—</span>;
+        const isGolden = selectedGoldenId === record.itemId;
+        if (turnCount(record) === 0) return <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>—</span>;
         return (
           <button
             onClick={(e) => {
               e.stopPropagation();
-              onSelectGolden(record.sessionId);
+              onSelectGolden(record.itemId);
             }}
             style={{
               padding: '5px 12px',
@@ -267,63 +267,58 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
         );
       },
     },
+    {
+      title: '',
+      key: 'remove',
+      width: 56,
+      render: (_: unknown, record: AnnotationQueueItem) => (
+        <span onClick={(e) => e.stopPropagation()}>
+          <Popconfirm
+            title="Remove this session from the queue?"
+            description="This deletes its saved copy and its annotation for everyone."
+            okText="Remove"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => onRemoveItem(record.itemId)}
+          >
+            <button
+              aria-label={`Remove ${record.sessionId}`}
+              style={{ background: 'transparent', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', padding: '4px' }}
+            >
+              <Trash2 size={14} />
+            </button>
+          </Popconfirm>
+        </span>
+      ),
+    },
   ];
 
-  const expandedRowRender = (record: AnnotationQueueItem) => {
-    const turns = record.session.turns;
-    if (turns.length === 0) return null;
-
-    return (
-      <div style={{
-        background: 'var(--bg-elevated)',
-        padding: '16px',
-        borderRadius: '8px',
-        marginLeft: '40px',
-      }}>
-        {turns.map((turn, idx) => (
-          <div
-            key={`${turn.traceId}:${turn.spanId}`}
-            style={{
-              marginBottom: idx < turns.length - 1 ? '20px' : '0',
-              paddingBottom: idx < turns.length - 1 ? '20px' : '0',
-              borderBottom: idx < turns.length - 1 ? '1px solid var(--border-subtle)' : 'none',
-            }}
-          >
-            <div style={{
-              fontSize: '11px', fontWeight: 700, color: '#7C3AED',
-              marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '0.5px',
-            }}>
-              Turn {idx + 1}
-            </div>
-            <TurnMessages turn={turn} />
-          </div>
-        ))}
-      </div>
-    );
-  };
+  const expandedRowRender = (record: AnnotationQueueItem) => (
+    <div style={{ marginLeft: '40px' }}>
+      <SavedConversation queueId={queueId} itemId={record.itemId} />
+    </div>
+  );
 
   return (
     <div css={tableStyle}>
       <Table
         columns={columns}
         dataSource={items}
-        rowKey="sessionId"
+        rowKey="itemId"
         pagination={false}
         scroll={{ x: 'max-content' }}
         expandable={{
           expandedRowKeys,
           onExpand: (expanded, record) => {
             setExpandedRowKeys(expanded
-              ? [...expandedRowKeys, record.sessionId]
-              : expandedRowKeys.filter(k => k !== record.sessionId));
+              ? [...expandedRowKeys, record.itemId]
+              : expandedRowKeys.filter(k => k !== record.itemId));
           },
           expandedRowRender,
-          rowExpandable: (record) => record.session.turns.length > 1,
+          rowExpandable: (record) => turnCount(record) > 1,
           expandIcon: () => null,
         }}
         onRow={(record) => ({
-          onClick: () => onSelectSession(record.sessionId),
-          className: selectedSessionId === record.sessionId ? 'selected-row' : '',
+          onClick: () => onSelectItem(record.itemId),
         })}
       />
     </div>

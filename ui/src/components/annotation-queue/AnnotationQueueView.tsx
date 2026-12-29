@@ -1,106 +1,188 @@
-import { useState } from 'react';
-import { Select } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { message, Popconfirm, Select } from 'antd';
 import { useTraceContext } from '../../context/TraceContext';
 import { AnnotationTable } from './AnnotationTable';
 import { AnnotationDetailPanel } from './AnnotationDetailPanel';
-import type { Annotation, AnnotationQueueItem } from '../../lib/types';
-import { config } from '../../config';
+import type { Annotation, AnnotationQueue, AnnotationQueueItem } from '../../lib/types';
+import {
+  annotateQueueItem,
+  createAnnotationQueue,
+  createQueueItemEvalSet,
+  deleteAnnotationQueue,
+  deleteQueueItem,
+  getQueueItemTrace,
+  listQueueItems,
+} from '../../api/client';
+
+const retryButtonStyle = {
+  padding: '6px 14px', borderRadius: '8px', background: 'transparent',
+  border: '1.5px solid var(--border)', color: 'var(--text-primary)',
+  fontSize: '13px', fontWeight: 600, cursor: 'pointer',
+} as const;
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : 'Unknown error');
 
 export function AnnotationQueueView() {
   const { state, actions } = useTraceContext();
   const { annotationQueues, currentAnnotationQueueId } = state;
+  const { refreshAnnotationQueues } = actions;
 
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ queueId: string; items: AnnotationQueueItem[]; error?: string } | null>(null);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedGoldenId, setSelectedGoldenId] = useState<string | null>(null);
   const [isPreparingEvaluation, setIsPreparingEvaluation] = useState(false);
   const [newQueueName, setNewQueueName] = useState('');
   const [showNewQueueInput, setShowNewQueueInput] = useState(false);
 
-  const currentQueue = annotationQueues.find(q => q.id === currentAnnotationQueueId)
+  const currentQueue = annotationQueues.find(q => q.queueId === currentAnnotationQueueId)
     || annotationQueues[0]
     || null;
+  const queueId = currentQueue?.queueId;
+  const current = loaded && loaded.queueId === queueId ? loaded : null;
+  const items = current?.items ?? [];
+  const selectedItem = items.find(item => item.itemId === selectedItemId) ?? null;
+  const goldenItem = items.find(item => item.itemId === selectedGoldenId) ?? null;
 
-  const selectedItem: AnnotationQueueItem | null = currentQueue
-    ? currentQueue.items.find(item => item.sessionId === selectedSessionId) ?? null
-    : null;
+  const [queuesLoaded, setQueuesLoaded] = useState(false);
+  const [queuesError, setQueuesError] = useState<string | null>(null);
+  const [itemsReload, setItemsReload] = useState(0);
+  const [isCreating, setIsCreating] = useState(false);
+  const queueIdRef = useRef(queueId);
+  useEffect(() => { queueIdRef.current = queueId; }, [queueId]);
 
-  const handleSaveAnnotation = (annotation: Annotation) => {
-    if (!currentQueue || !selectedSessionId) return;
-    actions.annotateQueueItem(currentQueue.id, selectedSessionId, annotation);
+  const onQueuesLoaded = () => {
+    setQueuesLoaded(true);
+    setQueuesError(null);
+  };
+  const onQueuesFailed = (error: unknown) => {
+    setQueuesError(`Failed to load queues: ${errorText(error)}`);
+    message.error(`Failed to load queues: ${errorText(error)}`);
+  };
+  const reloadQueues = () => refreshAnnotationQueues().then(onQueuesLoaded, onQueuesFailed);
+
+  // After a failed change, show what the server holds now: someone else may have deleted it.
+  const resync = async () => {
+    await reloadQueues();
+    setItemsReload((n) => n + 1);
   };
 
-  const handleCreateQueue = () => {
-    const name = newQueueName.trim();
-    if (!name) return;
-    const id = actions.createAnnotationQueue(name);
+  useEffect(() => {
+    refreshAnnotationQueues().then(onQueuesLoaded, onQueuesFailed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!queueId) return;
+    let active = true;
+    listQueueItems(queueId)
+      .then((loadedItems) => active && setLoaded({ queueId, items: loadedItems }))
+      .catch((error) => active && setLoaded({ queueId, items: [], error: errorText(error) }));
+    return () => { active = false; };
+  }, [queueId, itemsReload]);
+
+  const selectQueue = (id: string | null) => {
     actions.setCurrentAnnotationQueueId(id);
+    setSelectedItemId(null);
+    setSelectedGoldenId(null);
+  };
+
+  const handleSaveAnnotation = async (itemId: string, annotation: Pick<Annotation, 'label' | 'comment'>) => {
+    if (!queueId) return false;
+    let updated: AnnotationQueueItem;
+    try {
+      updated = await annotateQueueItem(queueId, itemId, annotation);
+    } catch (error) {
+      message.error(`Failed to save the annotation: ${errorText(error)}`);
+      await resync();
+      return false;
+    }
+    setLoaded(prev => prev?.queueId === queueId
+      ? { ...prev, items: prev.items.map(item => (item.itemId === itemId ? updated : item)) }
+      : prev);
+    return true;
+  };
+
+  const handleRemoveItem = async (itemId: string) => {
+    if (!queueId) return;
+    try {
+      await deleteQueueItem(queueId, itemId);
+    } catch (error) {
+      message.error(`Failed to remove the session: ${errorText(error)}`);
+      await resync();
+      return;
+    }
+    setLoaded(prev => prev?.queueId === queueId
+      ? { ...prev, items: prev.items.filter(item => item.itemId !== itemId) }
+      : prev);
+    await reloadQueues();
+  };
+
+  const handleCreateQueue = async () => {
+    const name = newQueueName.trim();
+    if (!name || isCreating) return;
+    const startedOn = queueIdRef.current;
+    setIsCreating(true);
+    let queue: AnnotationQueue;
+    try {
+      queue = await createAnnotationQueue(name);
+    } catch (error) {
+      message.error(`Failed to create the queue: ${errorText(error)}`);
+      return;
+    } finally {
+      setIsCreating(false);
+    }
     setNewQueueName('');
     setShowNewQueueInput(false);
+    await reloadQueues();
+    if (queueIdRef.current === startedOn) selectQueue(queue.queueId);
   };
 
+  const handleDeleteQueue = async () => {
+    const deleting = queueId;
+    if (!deleting) return;
+    try {
+      await deleteAnnotationQueue(deleting);
+    } catch (error) {
+      message.error(`Failed to delete the queue: ${errorText(error)}`);
+      await resync();
+      return;
+    }
+    if (queueIdRef.current === deleting) selectQueue(null);
+    await reloadQueues();
+  };
+
+  const completedItems = items.filter(item => (item.summary.totals?.turns ?? 0) > 0);
+
   const handleContinueToEvaluation = async () => {
-    if (!selectedGoldenId || !currentQueue) return;
+    if (!goldenItem || !queueId) return;
     setIsPreparingEvaluation(true);
 
     try {
-      const evalSetResponse = await fetch(config.api.endpoints.streamingCreateEvalSet, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          session_id: selectedGoldenId,
-          eval_set_id: `golden_${selectedGoldenId}`,
-        }),
-      });
-
-      if (!evalSetResponse.ok) {
-        throw new Error('Failed to create eval set from golden session');
-      }
-
-      const evalSetEnvelope = await evalSetResponse.json();
-      const evalSetBlob = new Blob([JSON.stringify(evalSetEnvelope.data.evalSet, null, 2)], { type: 'application/json' });
-      const evalSetFile = new File([evalSetBlob], `eval_set_${selectedGoldenId}.json`, { type: 'application/json' });
-
-      const traceFiles = await Promise.all(
-        currentQueue.items.map(async (item) => {
-          if (item.session.turns.length === 0) return null;
-
-          const traceResponse = await fetch(config.api.endpoints.streamingGetTrace, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ session_id: item.sessionId }),
-          });
-
-          if (!traceResponse.ok) return null;
-
-          const traceEnvelope = await traceResponse.json();
-          const traceBlob = new Blob([traceEnvelope.data.traceContent], { type: 'application/json' });
-          return new File([traceBlob], `trace_${item.sessionId}.jsonl`, { type: 'application/json' });
-        })
+      const evalSet = await createQueueItemEvalSet(queueId, goldenItem.itemId, `golden_${goldenItem.sessionId}`);
+      const evalSetFile = new File(
+        [JSON.stringify(evalSet, null, 2)], `eval_set_${goldenItem.sessionId}.json`, { type: 'application/json' },
       );
-
-      const validTraceFiles = traceFiles.filter((f): f is File => f !== null);
+      const traceFiles = await Promise.all(completedItems.map(async (item) => new File(
+        [await getQueueItemTrace(queueId, item.itemId)], `trace_${item.sessionId}.jsonl`, { type: 'application/json' },
+      )));
 
       const pendingAnnotations = new Map<string, Annotation>();
-      for (const item of currentQueue.items) {
-        if (item.annotation) {
-          pendingAnnotations.set(item.traceId, item.annotation);
-        }
+      for (const item of completedItems) {
+        // Results are keyed by the earliest trace, which the summary lists first.
+        if (item.annotation) pendingAnnotations.set(item.summary.traceIds[0], item.annotation);
       }
 
       actions.setPendingAnnotations(pendingAnnotations);
       actions.setEvaluationOrigin('annotation-queue');
-      await actions.setTraceFiles(validTraceFiles);
+      await actions.setTraceFiles(traceFiles);
       actions.setEvalSet(evalSetFile);
       actions.setCurrentView('upload');
     } catch (error) {
-      console.error('Failed to prepare evaluation:', error);
-      alert(`Failed to prepare evaluation: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      message.error(`Failed to prepare evaluation: ${errorText(error)}`);
     } finally {
       setIsPreparingEvaluation(false);
     }
   };
-
-  const completedItems = currentQueue?.items.filter(item => item.session.turns.length > 0) || [];
 
   return (
     <div style={{
@@ -136,17 +218,13 @@ export function AnnotationQueueView() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '20px' }}>
           <div style={{ minWidth: '220px' }}>
             <Select
-              value={currentQueue?.id ?? undefined}
-              onChange={(val) => {
-                actions.setCurrentAnnotationQueueId(val);
-                setSelectedSessionId(null);
-                setSelectedGoldenId(null);
-              }}
+              value={queueId}
+              onChange={selectQueue}
               placeholder="Select a queue"
               style={{ width: '100%' }}
               options={annotationQueues.map(q => ({
-                label: `${q.name} (${q.items.length})`,
-                value: q.id,
+                label: `${q.name} (${q.sessionIds.length})`,
+                value: q.queueId,
               }))}
             />
           </div>
@@ -159,6 +237,7 @@ export function AnnotationQueueView() {
                 onChange={(e) => setNewQueueName(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleCreateQueue(); if (e.key === 'Escape') setShowNewQueueInput(false); }}
                 placeholder="Queue name"
+                maxLength={200}
                 style={{
                   padding: '7px 12px', borderRadius: '8px',
                   border: '1.5px solid var(--border-default)',
@@ -168,6 +247,7 @@ export function AnnotationQueueView() {
               />
               <button
                 onClick={handleCreateQueue}
+                disabled={isCreating}
                 style={{
                   padding: '7px 14px', borderRadius: '8px',
                   background: 'var(--accent-primary)', border: 'none',
@@ -199,9 +279,29 @@ export function AnnotationQueueView() {
               + New Queue
             </button>
           )}
+
+          {currentQueue && (
+            <Popconfirm
+              title={`Delete "${currentQueue.name}"?`}
+              description="This deletes its saved sessions and annotations for everyone."
+              okText="Delete"
+              okButtonProps={{ danger: true }}
+              onConfirm={handleDeleteQueue}
+            >
+              <button
+                style={{
+                  padding: '7px 14px', borderRadius: '8px', background: 'transparent',
+                  border: '1.5px solid var(--border)', color: 'var(--text-secondary)',
+                  fontSize: '13px', fontWeight: 600, cursor: 'pointer',
+                }}
+              >
+                Delete Queue
+              </button>
+            </Popconfirm>
+          )}
         </div>
 
-        {selectedGoldenId && (
+        {goldenItem && (
           <div style={{
             padding: '20px 24px',
             background: 'linear-gradient(135deg, rgba(124, 58, 237, 0.08) 0%, rgba(168, 85, 247, 0.08) 100%)',
@@ -217,7 +317,7 @@ export function AnnotationQueueView() {
                 {completedItems.length > 1 ? 'Golden Run Selected' : 'EvalSet Selected'}
               </div>
               <p style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>
-                {selectedGoldenId}
+                {goldenItem.sessionId}
               </p>
               <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0 }}>
                 {completedItems.length > 1
@@ -251,7 +351,20 @@ export function AnnotationQueueView() {
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-        {!currentQueue ? (
+        {!queuesLoaded ? (
+          <div style={{ padding: '80px 48px', textAlign: 'center' }}>
+            {queuesError ? (
+              <>
+                <p role="alert" style={{ fontSize: '14px', color: 'var(--status-failure)', marginBottom: '12px' }}>
+                  {queuesError}
+                </p>
+                <button onClick={reloadQueues} style={retryButtonStyle}>Retry</button>
+              </>
+            ) : (
+              <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Loading queues...</p>
+            )}
+          </div>
+        ) : !currentQueue ? (
           <div style={{
             padding: '80px 48px', textAlign: 'center',
           }}>
@@ -275,14 +388,23 @@ export function AnnotationQueueView() {
         ) : selectedItem ? (
           <div style={{ height: '100%', overflow: 'hidden' }}>
             <AnnotationDetailPanel
+              key={selectedItem.itemId}
+              queueId={currentQueue.queueId}
               item={selectedItem}
-              onSave={handleSaveAnnotation}
-              onClose={() => setSelectedSessionId(null)}
+              onSave={(annotation) => handleSaveAnnotation(selectedItem.itemId, annotation)}
+              onClose={() => setSelectedItemId(null)}
             />
           </div>
         ) : (
           <div style={{ padding: '0 48px 24px' }}>
-            {currentQueue.items.length === 0 ? (
+            {!current ? (
+              <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Loading sessions...</p>
+            ) : current.error ? (
+              <p role="alert" style={{ fontSize: '14px', color: 'var(--status-failure)' }}>
+                Failed to load this queue: {current.error}{' '}
+                <button onClick={resync} style={retryButtonStyle}>Retry</button>
+              </p>
+            ) : items.length === 0 ? (
               <div style={{
                 padding: '60px 40px', textAlign: 'center',
                 background: 'var(--card-bg)', borderRadius: '16px',
@@ -304,7 +426,7 @@ export function AnnotationQueueView() {
                   display: 'flex', gap: '16px', alignItems: 'center', justifyContent: 'space-between',
                 }}>
                   <span style={{ fontSize: '13px', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                    {currentQueue.items.length} session{currentQueue.items.length !== 1 ? 's' : ''} · {currentQueue.items.filter(i => i.annotation).length} annotated
+                    {items.length} session{items.length !== 1 ? 's' : ''} · {items.filter(i => i.annotation).length} annotated
                   </span>
                   <span style={{ fontSize: '12px', color: 'var(--text-tertiary)' }}>
                     Click a row to annotate · Click "Set as EvalSet" to select a golden run
@@ -312,15 +434,12 @@ export function AnnotationQueueView() {
                 </div>
 
                 <AnnotationTable
-                  items={currentQueue.items}
-                  selectedSessionId={selectedSessionId}
-                  onSelectSession={(sessionId) => {
-                    setSelectedSessionId(sessionId === selectedSessionId ? null : sessionId);
-                  }}
+                  queueId={currentQueue.queueId}
+                  items={items}
+                  onSelectItem={setSelectedItemId}
                   selectedGoldenId={selectedGoldenId}
-                  onSelectGolden={(sessionId) => setSelectedGoldenId(
-                    selectedGoldenId === sessionId ? null : sessionId
-                  )}
+                  onSelectGolden={(itemId) => setSelectedGoldenId(selectedGoldenId === itemId ? null : itemId)}
+                  onRemoveItem={handleRemoveItem}
                 />
               </div>
             )}

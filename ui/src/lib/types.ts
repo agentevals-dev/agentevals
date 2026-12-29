@@ -1,5 +1,5 @@
 import type { JsonObject } from '@bufbuild/protobuf';
-import type { Session } from './liveSessions';
+import type { SessionSummary } from './liveSessions';
 
 // API envelope
 export interface StandardResponse<T> {
@@ -544,30 +544,25 @@ export interface SpanEditMapping {
   finalResponseSpanId: string;
 }
 
-// Annotation queue types
-export type FirstPassLabel = 'looks_correct' | 'doesnt_look_correct';
+// Annotation queue types (/api/annotation-queues)
+export type AnnotationLabel = 'looks_correct' | 'doesnt_look_correct';
 
 export interface Annotation {
-  firstPass: FirstPassLabel;
+  label: AnnotationLabel;
   comment: string;
   annotatedAt: string;
 }
 
 export interface AnnotationQueueItem {
+  itemId: string;
   sessionId: string;
-  traceId: string;
-  agentName?: string;
-  startTime?: string;
-  model?: string;
-  totalTokens?: number;
-  annotation?: Annotation;
-  /** The live session as it was when queued. */
-  session: Session;
+  summary: SessionSummary;
+  annotation: Annotation | null;
 }
 
 export interface AnnotationQueue {
-  id: string;
+  queueId: string;
   name: string;
-  items: AnnotationQueueItem[];
+  sessionIds: string[];
   createdAt: string;
 }

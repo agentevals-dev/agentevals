@@ -6,6 +6,7 @@ export const config = {
     baseUrl: API_BASE_URL,
     endpoints: {
       runs: `${API_BASE_URL}/api/runs`,
+      annotationQueues: `${API_BASE_URL}/api/annotation-queues`,
       streamingCreateEvalSet: `${API_BASE_URL}/api/streaming/create-eval-set`,
       streamingGetTrace: `${API_BASE_URL}/api/streaming/get-trace`,
       uiUpdatesStream: `${API_BASE_URL}/stream/ui-updates`,

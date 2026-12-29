@@ -71,9 +71,7 @@ export interface TraceContextType {
     clearResults: () => void;
 
     // Annotation queue actions
-    createAnnotationQueue: (name: string) => string;
-    addToAnnotationQueue: (queueId: string, session: Session) => void;
-    annotateQueueItem: (queueId: string, sessionId: string, annotation: Annotation) => void;
+    refreshAnnotationQueues: () => Promise<void>;
     setCurrentAnnotationQueueId: (id: string | null) => void;
     setPendingAnnotations: (annotations: Map<string, Annotation>) => void;
 

@@ -254,10 +254,10 @@ export function SessionCard({ session, isSelected, onSelect, onRemove, evaluatio
                     <div>
                       {(annotationQueues || []).map(q => (
                         <button
-                          key={q.id}
+                          key={q.queueId}
                           onClick={(e) => {
                             e.stopPropagation();
-                            onAddToQueue(q.id);
+                            onAddToQueue(q.queueId);
                             setShowQueuePicker(false);
                           }}
                           style={{
@@ -269,7 +269,7 @@ export function SessionCard({ session, isSelected, onSelect, onRemove, evaluatio
                           onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-primary)')}
                           onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
                         >
-                          {q.name} <span style={{ color: 'var(--text-tertiary)', fontSize: '11px' }}>({q.items.length})</span>
+                          {q.name} <span style={{ color: 'var(--text-tertiary)', fontSize: '11px' }}>({q.sessionIds.length})</span>
                         </button>
                       ))}
                       <div style={{ borderTop: '1px solid var(--border-subtle)', margin: '6px 0' }} />
@@ -293,6 +293,7 @@ export function SessionCard({ session, isSelected, onSelect, onRemove, evaluatio
                           if (e.key === 'Escape') setShowNewQueueInput(false);
                         }}
                         placeholder="Queue name"
+                        maxLength={200}
                         style={{
                           padding: '6px 10px', borderRadius: '6px',
                           border: '1.5px solid var(--border-default)',

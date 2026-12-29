@@ -1,32 +1,34 @@
 import { useState } from 'react';
-import type { AnnotationQueueItem, Annotation, FirstPassLabel } from '../../lib/types';
-import { TurnMessages } from '../streaming/LiveConversationPanel';
+import type { AnnotationQueueItem, Annotation, AnnotationLabel } from '../../lib/types';
+import { startedAtIso, totalTokens as countTokens } from '../../lib/liveSessions';
+import { SavedConversation } from './SavedConversation';
 
 interface AnnotationDetailPanelProps {
+  queueId: string;
   item: AnnotationQueueItem;
-  onSave: (annotation: Annotation) => void;
+  onSave: (annotation: Pick<Annotation, 'label' | 'comment'>) => Promise<boolean>;
   onClose: () => void;
 }
 
-export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetailPanelProps) {
-  const [firstPass, setFirstPass] = useState<FirstPassLabel | null>(item.annotation?.firstPass ?? null);
+export function AnnotationDetailPanel({ queueId, item, onSave, onClose }: AnnotationDetailPanelProps) {
+  const [label, setLabel] = useState<AnnotationLabel | null>(item.annotation?.label ?? null);
   const [comment, setComment] = useState(item.annotation?.comment ?? '');
   const [saved, setSaved] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const handleSave = () => {
-    if (!firstPass) return;
-    const annotation: Annotation = {
-      firstPass,
-      comment,
-      annotatedAt: new Date().toISOString(),
-    };
-    onSave(annotation);
+  const handleSave = async () => {
+    if (!label || isSaving) return;
+    setIsSaving(true);
+    const ok = await onSave({ label, comment });
+    setIsSaving(false);
+    if (!ok) return;
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
 
-  const turns = item.session.turns;
-  const totalTokens = item.totalTokens ?? 0;
+  const { summary } = item;
+  const totalTokens = countTokens(summary.totals?.usage);
+  const startTime = startedAtIso(summary);
 
   return (
     <div style={{ display: 'flex', height: '100%', minHeight: 0, background: 'var(--bg-surface)' }}>
@@ -45,6 +47,7 @@ export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetai
         }}>
           <button
             onClick={onClose}
+            disabled={isSaving}
             style={{
               padding: '6px 12px',
               borderRadius: '6px',
@@ -71,7 +74,7 @@ export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetai
             background: 'rgba(168, 85, 247, 0.1)', padding: '4px 10px',
             borderRadius: '6px', textTransform: 'uppercase', letterSpacing: '0.5px',
           }}>
-            {item.model || 'Unknown model'}
+            {summary.models[0] || 'Unknown model'}
           </span>
           {totalTokens > 0 && (
             <span style={{
@@ -81,12 +84,12 @@ export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetai
               {totalTokens.toLocaleString()} tokens
             </span>
           )}
-          {item.startTime && (
+          {startTime && (
             <span style={{
               fontSize: '11px', color: 'var(--text-tertiary)',
               background: 'var(--bg-primary)', padding: '4px 10px', borderRadius: '6px', fontWeight: 600,
             }}>
-              {new Date(item.startTime).toLocaleString('en-US', {
+              {new Date(startTime).toLocaleString('en-US', {
                 month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
               })}
             </span>
@@ -113,32 +116,7 @@ export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetai
           Conversation
         </div>
 
-        {turns.length > 0 ? (
-          <div style={{ background: 'var(--bg-elevated)', padding: '16px', borderRadius: '8px' }}>
-            {turns.map((turn, idx) => (
-              <div
-                key={`${turn.traceId}:${turn.spanId}`}
-                style={{
-                  marginBottom: idx < turns.length - 1 ? '20px' : '0',
-                  paddingBottom: idx < turns.length - 1 ? '20px' : '0',
-                  borderBottom: idx < turns.length - 1 ? '1px solid var(--border-subtle)' : 'none',
-                }}
-              >
-                <div style={{
-                  fontSize: '11px', fontWeight: 700, color: '#7C3AED',
-                  marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '0.5px',
-                }}>
-                  Turn {idx + 1}
-                </div>
-                <TurnMessages turn={turn} />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div style={{ color: 'var(--text-tertiary)', fontSize: '13px' }}>
-            No conversation data available.
-          </div>
-        )}
+        <SavedConversation queueId={queueId} itemId={item.itemId} />
       </div>
 
       <div style={{
@@ -162,13 +140,16 @@ export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetai
             First Pass
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
-            {(['looks_correct', 'doesnt_look_correct'] as FirstPassLabel[]).map((val) => {
-              const isSelected = firstPass === val;
+            {(['looks_correct', 'doesnt_look_correct'] as AnnotationLabel[]).map((val) => {
+              const isSelected = label === val;
               const isPositive = val === 'looks_correct';
               return (
                 <button
                   key={val}
-                  onClick={() => setFirstPass(isSelected ? null : val)}
+                  aria-label={isPositive ? 'Looks correct' : "Doesn't look correct"}
+                  aria-pressed={isSelected}
+                  disabled={isSaving}
+                  onClick={() => setLabel(isSelected ? null : val)}
                   style={{
                     flex: 1,
                     padding: '10px',
@@ -197,6 +178,8 @@ export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetai
           </div>
           <textarea
             value={comment}
+            maxLength={10_000}
+            disabled={isSaving}
             onChange={(e) => setComment(e.target.value)}
             placeholder="Add optional notes..."
             rows={5}
@@ -220,21 +203,21 @@ export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetai
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <button
             onClick={handleSave}
-            disabled={!firstPass}
+            disabled={!label || isSaving}
             style={{
               padding: '10px 24px',
               borderRadius: '8px',
-              background: firstPass ? 'var(--accent-primary)' : 'var(--bg-elevated)',
+              background: label ? 'var(--accent-primary)' : 'var(--bg-elevated)',
               border: 'none',
-              color: firstPass ? '#fff' : 'var(--text-tertiary)',
+              color: label ? '#fff' : 'var(--text-tertiary)',
               fontSize: '13px',
               fontWeight: 600,
-              cursor: firstPass ? 'pointer' : 'not-allowed',
+              cursor: label ? 'pointer' : 'not-allowed',
               transition: 'all 0.2s',
-              boxShadow: firstPass ? '0 0 16px rgba(168, 85, 247, 0.25)' : 'none',
+              boxShadow: label ? '0 0 16px rgba(168, 85, 247, 0.25)' : 'none',
             }}
           >
-            Save Annotation
+            {isSaving ? 'Saving...' : 'Save Annotation'}
           </button>
           {saved && (
             <span style={{ fontSize: '12px', color: 'var(--status-success)', fontWeight: 600 }}>
@@ -254,7 +237,7 @@ export function AnnotationDetailPanel({ item, onSave, onClose }: AnnotationDetai
               Current annotation
             </div>
             <div style={{ fontSize: '20px', lineHeight: 1 }}>
-              {item.annotation.firstPass === 'looks_correct' ? '👍' : '👎'}
+              {item.annotation.label === 'looks_correct' ? '👍' : '👎'}
             </div>
             {item.annotation.comment && (
               <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '4px' }}>

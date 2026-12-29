@@ -14,7 +14,7 @@ export const BuilderHeader: React.FC<BuilderHeaderProps> = ({
   evalSetId,
 }) => {
   const { state, actions } = useTraceContext();
-  const hasQueuedItems = state.annotationQueues.some(q => q.items.length > 0);
+  const hasQueuedItems = state.annotationQueues.some(q => q.sessionIds.length > 0);
 
   return (
     <div css={headerStyle}>

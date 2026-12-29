@@ -54,9 +54,9 @@ function serializeAppState(state: TraceState, metrics: MetricMetadata[]): Record
     resultCount: state.results.length,
     annotationQueueCount: state.annotationQueues.length,
     annotationQueues: state.annotationQueues.map((q) => ({
-      id: q.id,
+      id: q.queueId,
       name: q.name,
-      itemCount: q.items.length,
+      itemCount: q.sessionIds.length,
     })),
   };
 }

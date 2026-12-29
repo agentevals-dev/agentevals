@@ -1,4 +1,12 @@
+import { fromJson } from '@bufbuild/protobuf';
+import type { JsonValue } from '@bufbuild/protobuf';
+import { SessionSchema, SessionSummarySchema } from '../generated/agentevals/api/v1alpha1/views_pb';
+import type { Session } from '../generated/agentevals/api/v1alpha1/views_pb';
 import type {
+  Annotation,
+  AnnotationQueue,
+  AnnotationQueueItem,
+  EvalSet,
   RunResult,
   EvalConfig,
   TraceResult,
@@ -302,4 +310,89 @@ export async function healthCheck(): Promise<{ status: string; version: string }
     console.error('Health check failed:', error);
     throw error;
   }
+}
+
+async function annotationRequest(path: string, method = 'GET', body?: unknown): Promise<Response> {
+  const response = await fetch(`${config.api.endpoints.annotationQueues}${path}`, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => null))?.detail;
+    const text = typeof detail === 'string'
+      ? detail
+      : Array.isArray(detail) ? detail.map((d) => d?.msg).filter(Boolean).join('; ') : '';
+    throw new Error(text || `Annotation request failed (${response.status})`);
+  }
+  // A server without these routes answers with the UI's index.html.
+  if (response.status !== 204 && !response.headers.get('content-type')?.includes('json')) {
+    throw new Error('This server does not support annotation queues. Upgrade agentevals.');
+  }
+  return response;
+}
+
+type QueueItemJson = Omit<AnnotationQueueItem, 'summary'> & { summary: JsonValue };
+
+function decodeQueueItem(item: QueueItemJson): AnnotationQueueItem {
+  return { ...item, summary: fromJson(SessionSummarySchema, item.summary, { ignoreUnknownFields: true }) };
+}
+
+export async function listAnnotationQueues(): Promise<AnnotationQueue[]> {
+  return unwrap(await annotationRequest(''));
+}
+
+export async function createAnnotationQueue(name: string): Promise<AnnotationQueue> {
+  return unwrap(await annotationRequest('', 'POST', { name }));
+}
+
+export async function deleteAnnotationQueue(queueId: string): Promise<void> {
+  await annotationRequest(`/${queueId}`, 'DELETE');
+}
+
+export async function addQueueItem(queueId: string, sessionId: string): Promise<void> {
+  await annotationRequest(`/${queueId}/items`, 'POST', { sessionId });
+}
+
+const QUEUE_PAGE_SIZE = 100;
+
+export async function listQueueItems(queueId: string): Promise<AnnotationQueueItem[]> {
+  const items: AnnotationQueueItem[] = [];
+  for (;;) {
+    const page = await unwrap<QueueItemJson[]>(
+      await annotationRequest(`/${queueId}/items?limit=${QUEUE_PAGE_SIZE}&offset=${items.length}`),
+    );
+    items.push(...page.map(decodeQueueItem));
+    if (page.length < QUEUE_PAGE_SIZE) return items;
+  }
+}
+
+export async function deleteQueueItem(queueId: string, itemId: string): Promise<void> {
+  await annotationRequest(`/${queueId}/items/${itemId}`, 'DELETE');
+}
+
+export async function annotateQueueItem(
+  queueId: string,
+  itemId: string,
+  annotation: Pick<Annotation, 'label' | 'comment'>,
+): Promise<AnnotationQueueItem> {
+  return decodeQueueItem(
+    await unwrap(await annotationRequest(`/${queueId}/items/${itemId}/annotation`, 'PUT', annotation)),
+  );
+}
+
+export async function getQueueItemSession(queueId: string, itemId: string): Promise<Session> {
+  const response = await annotationRequest(`/${queueId}/items/${itemId}/session`);
+  return fromJson(SessionSchema, await response.json(), { ignoreUnknownFields: true });
+}
+
+export async function getQueueItemTrace(queueId: string, itemId: string): Promise<Blob> {
+  return (await annotationRequest(`/${queueId}/items/${itemId}/trace`)).blob();
+}
+
+export async function createQueueItemEvalSet(queueId: string, itemId: string, evalSetId: string): Promise<EvalSet> {
+  const data = await unwrap<{ evalSet: EvalSet }>(
+    await annotationRequest(`/${queueId}/items/${itemId}/eval-set`, 'POST', { evalSetId }),
+  );
+  return data.evalSet;
 }

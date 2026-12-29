@@ -4,10 +4,10 @@ import type { Value } from '@bufbuild/protobuf/wkt';
 import { WatchSessionsResponseSchema } from '../generated/agentevals/api/v1alpha1/sessions_pb';
 import type { WatchSessionsResponse } from '../generated/agentevals/api/v1alpha1/sessions_pb';
 import { SessionState } from '../generated/agentevals/api/v1alpha1/views_pb';
-import type { Session, TurnView, Usage } from '../generated/agentevals/api/v1alpha1/views_pb';
+import type { Session, SessionSummary, TurnView, Usage } from '../generated/agentevals/api/v1alpha1/views_pb';
 import { Status_StatusCode } from '../generated/opentelemetry/proto/trace/v1/trace_pb';
 
-export type { Session, TurnView } from '../generated/agentevals/api/v1alpha1/views_pb';
+export type { Session, SessionSummary, TurnView } from '../generated/agentevals/api/v1alpha1/views_pb';
 
 /** One frame of ``/stream/ui-updates``: a protojson ``WatchSessionsResponse``. */
 export function decodeFrame(data: string): WatchSessionsResponse {
@@ -27,9 +27,8 @@ export function startedAtMs(session: Session): number {
   return startedAt ? timestampMs(startedAt) : 0;
 }
 
-export function startedAtIso(session: Session): string | undefined {
-  const ms = startedAtMs(session);
-  return ms ? new Date(ms).toISOString() : undefined;
+export function startedAtIso(summary: SessionSummary): string | undefined {
+  return summary.startedAt ? new Date(timestampMs(summary.startedAt)).toISOString() : undefined;
 }
 
 /** The session's earliest trace, the id evaluation results are keyed by. */
