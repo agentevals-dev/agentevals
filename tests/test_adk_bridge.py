@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentevals.adk_bridge import invocation_to_dict, to_adk_invocation
+from agentevals.adk_bridge import eval_set_from_turns, invocation_to_dict, to_adk_invocation, to_adk_invocations
 from agentevals.builtin_metrics import _enrich_app_details
 from agentevals.genai.model import LlmCall, ToolCall, Turn
 from agentevals.otel.model import SpanRef
@@ -28,15 +28,56 @@ def _call(definitions, agent_name=None):
         ({"error": None}, {"error": "Tool execution failed", "output": {"error": None}}),
     ],
 )
-def test_failed_tool_export_preserves_result_without_mutating_trace(result, expected):
+def test_judge_preserves_failed_tool_output_without_mutating_trace(result, expected):
     call = ToolCall(name="lookup", call_id="one", result=result, is_error=True)
     turn = Turn(ref=REF, tool_calls=[call])
     before = turn.model_dump()
 
-    data = invocation_to_dict(to_adk_invocation(turn))["intermediate_data"]
+    data = invocation_to_dict(to_adk_invocation(turn, for_judge=True))["intermediate_data"]
 
     assert data["tool_responses"] == [{"name": "lookup", "id": "one", "response": expected}]
     assert turn.model_dump() == before
+
+
+@pytest.mark.parametrize("generic", ["_OTHER", "TOOL_ERROR"])
+def test_only_specific_error_types_reach_judges(generic):
+    turn = Turn(
+        ref=REF,
+        tool_calls=[
+            ToolCall(name="lookup", is_error=True, error_type=generic),
+            ToolCall(name="lookup", is_error=True, error_type="timeout"),
+            ToolCall(name="lookup", is_error=True, error_type="timeout", result={"error": "original"}),
+        ],
+    )
+
+    data = invocation_to_dict(to_adk_invocation(turn, for_judge=True))["intermediate_data"]
+
+    assert [r["response"] for r in data["tool_responses"]] == [
+        {"error": "Tool execution failed"},
+        {"error": "Tool execution failed: timeout"},
+        {"error": "original"},
+    ]
+
+
+def test_conversion_and_golden_export_keep_original_ids_and_results_after_judging():
+    turn = Turn(
+        ref=REF,
+        tool_calls=[
+            ToolCall(name="lookup", is_error=True, result={"items": []}),
+            ToolCall(name="lookup", call_id="existing", is_error=True),
+            ToolCall(name="lookup"),
+        ],
+    )
+    judged = invocation_to_dict(to_adk_invocation(turn, for_judge=True))["intermediate_data"]
+    assert len({call["id"] for call in judged["tool_uses"]}) == 3
+    assert len(judged["tool_responses"]) == 2
+
+    (converted,) = to_adk_invocations([turn])
+    (golden,) = eval_set_from_turns("example", [turn])["eval_cases"][0]["conversation"]
+    assert invocation_to_dict(converted) == golden
+    data = golden["intermediate_data"]
+    assert [call.get("id") for call in data["tool_uses"]] == [None, "existing", None]
+    assert data["tool_responses"] == [{"name": "lookup", "response": {"items": []}}]
 
 
 def test_captured_tools_include_uncalled_tools_and_keep_first_definition():

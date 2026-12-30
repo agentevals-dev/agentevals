@@ -252,10 +252,12 @@ The `parts` array can contain text, function calls, or function responses. Most 
 
 Each `FunctionCall` has `name`, `args`, and `id`. Each `FunctionResponse` has `name`, `response`, and `id`. Match `id` values between calls and responses to pair them.
 
-When a trace marks a tool call as failed, conversion preserves existing error
-details or sets `response.error` to `"Tool execution failed"`. A partial result
-is retained under `response.output`. A failed call with no captured result still
-has an error response.
+Built-in judges receive matching IDs for calls and responses when the trace
+omits them. For failed calls, judges see the original non-empty `response.error`
+or `"Tool execution failed"` with a specific error type when available, such as
+`"Tool execution failed: timeout"`. Partial results are preserved under
+`response.output`. Without a result, the judge receives only the error.
+These additions leave `/api/convert` and golden EvalSet exports unchanged.
 
 Trace conversion returns native ADK `InvocationEvents` in memory so tool calls
 and results retain their source agent's name. EvalSet and `/api/convert` exports

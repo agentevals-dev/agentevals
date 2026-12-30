@@ -362,7 +362,7 @@ async def evaluate_custom_evaluator(
     ``expected`` is the golden conversation selected for ``actual``, or ``None`` with
     ``expected_reason`` explaining why there is none.
     """
-    from .config import BuiltinMetricDef, CodeEvaluatorDef, RemoteEvaluatorDef
+    from .config import METRICS_NEEDING_LLM, BuiltinMetricDef, CodeEvaluatorDef, RemoteEvaluatorDef
     from .runner import MetricResult
 
     if isinstance(evaluator_def, BuiltinMetricDef):
@@ -382,7 +382,7 @@ async def evaluate_custom_evaluator(
                 details={"reason": NO_CONTENT_REASON},
             )
 
-        actual_invocations = to_adk_invocations(actual.turns)
+        actual_invocations = to_adk_invocations(actual.turns, for_judge=evaluator_def.name in METRICS_NEEDING_LLM)
         model_calls = [model_call_events(t) for t in actual.turns]
         golden = expected_invocations(expected)
         alignment: dict[str, int] = {}
