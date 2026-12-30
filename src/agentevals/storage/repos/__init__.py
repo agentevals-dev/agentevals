@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
-from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunStatus
+from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
 
 if False:  # for type checking only — avoids circular import at runtime
     from ...streaming.session import TraceSession
@@ -92,6 +92,10 @@ class AnnotationRepository(Protocol):
     async def get_trace(self, queue_id: UUID, item_id: UUID) -> bytes | None: ...
     async def annotate(self, queue_id: UUID, item_id: UUID, annotation: Annotation) -> AnnotationQueueItem | None: ...
     async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool: ...
+    async def copy_to_run(self, run_id: UUID, queue_id: UUID, trace_ids: list[str]) -> int:
+        """Copy to the run the annotations of the queued sessions whose earliest trace is in ``trace_ids``."""
+
+    async def list_run_annotations(self, run_id: UUID) -> list[RunAnnotation]: ...
 
 
 @dataclass

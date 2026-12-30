@@ -132,7 +132,7 @@ def _build_lifespan():
             app.state.storage_settings = storage_settings
             app.state.repos = repos
             app.state.annotations = repos.annotations
-            app.state.run_service = RunService(repos.runs, repos.results)
+            app.state.run_service = RunService(repos.runs, repos.results, repos.annotations)
 
             worker = AsyncRunWorker(runs=repos.runs, results=repos.results, settings=storage_settings)
             await worker.start()

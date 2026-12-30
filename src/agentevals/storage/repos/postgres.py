@@ -21,6 +21,7 @@ from ..models import (
     Result,
     ResultStatus,
     Run,
+    RunAnnotation,
     RunSpec,
     RunStatus,
 )
@@ -432,6 +433,7 @@ class PostgresAnnotationRepository:
         self._pool = pool
         self._queues = f'"{schema}".annotation_queue'
         self._items = f'"{schema}".annotation_queue_item'
+        self._run_annotations = f'"{schema}".run_annotation'
 
     async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue:
         await self._pool.execute(
@@ -528,6 +530,31 @@ class PostgresAnnotationRepository:
             f"DELETE FROM {self._items} WHERE queue_id = $1 AND item_id = $2", queue_id, item_id
         )
         return status == "DELETE 1"
+
+    async def copy_to_run(self, run_id: UUID, queue_id: UUID, trace_ids: list[str]) -> int:
+        status = await self._pool.execute(
+            f"""
+            INSERT INTO {self._run_annotations} (run_id, trace_id, session_id, label, comment, annotated_at)
+            SELECT $1, summary->'traceIds'->>0, session_id, label, comment, annotated_at
+              FROM {self._items}
+             WHERE queue_id = $2 AND label IS NOT NULL AND summary->'traceIds'->>0 = ANY($3::text[])
+            ON CONFLICT (run_id, trace_id) DO NOTHING
+            """,
+            run_id,
+            queue_id,
+            trace_ids,
+        )
+        return int(status.rsplit(" ", 1)[1])
+
+    async def list_run_annotations(self, run_id: UUID) -> list[RunAnnotation]:
+        rows = await self._pool.fetch(
+            f"""
+            SELECT trace_id, session_id, label, comment, annotated_at FROM {self._run_annotations}
+             WHERE run_id = $1 ORDER BY trace_id
+            """,
+            run_id,
+        )
+        return [RunAnnotation(**dict(r)) for r in rows]
 
 
 class PostgresRepos(Repos):

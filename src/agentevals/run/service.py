@@ -18,8 +18,8 @@ from pydantic import ValidationError
 
 from ..config import EvalParams
 from ..runner import RunResult
-from ..storage.models import Run, RunSpec, RunStatus, TraceTarget
-from ..storage.repos import ResultRepository, RunRepository
+from ..storage.models import Run, RunAnnotation, RunSpec, RunStatus, TraceTarget
+from ..storage.repos import AnnotationRepository, ResultRepository, RunRepository
 from .fetcher import validate_trace_id
 from .result_builder import build_results, summarize_run_result
 
@@ -47,9 +47,12 @@ class RunIdTaken(Exception):
 
 
 class RunService:
-    def __init__(self, runs: RunRepository, results: ResultRepository) -> None:
+    def __init__(
+        self, runs: RunRepository, results: ResultRepository, annotations: AnnotationRepository | None = None
+    ) -> None:
         self._runs = runs
         self._results = results
+        self._annotations = annotations
 
     async def submit(self, *, run_id: UUID | None, spec: RunSpec) -> Run:
         self._validate_spec(spec)
@@ -87,6 +90,9 @@ class RunService:
     async def list_results(self, run_id: UUID):
         return await self._results.list_by_run(run_id)
 
+    async def list_annotations(self, run_id: UUID) -> list[RunAnnotation]:
+        return await self._annotations.list_run_annotations(run_id) if self._annotations else []
+
     async def cancel(self, run_id: UUID) -> bool:
         return await self._runs.cancel(run_id)
 
@@ -99,6 +105,7 @@ class RunService:
         upload_filenames: list[str] | None,
         run_result: RunResult,
         run_id: UUID | None = None,
+        annotation_queue_id: UUID | None = None,
     ) -> Run:
         """Persist a synchronously-completed ``/api/evaluate`` call as a Run
         row plus Result rows, under ``run_id`` when given.
@@ -143,6 +150,12 @@ class RunService:
 
         results = build_results(run_id, params, run_result)
         await self._results.upsert_many(run_id, results)
+        if annotation_queue_id and self._annotations:
+            trace_ids = sorted({r.trace_id for r in results if r.trace_id})
+            try:
+                await self._annotations.copy_to_run(run_id, annotation_queue_id, trace_ids)
+            except Exception:
+                logger.exception("Failed to copy annotations to run %s; the run is still recorded", run_id)
 
         summary = summarize_run_result(run_result)
         if run_result.errors:

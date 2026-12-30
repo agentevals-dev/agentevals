@@ -38,6 +38,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     annotationQueues: [],
     currentAnnotationQueueId: null,
     pendingAnnotations: new Map(),
+    pendingAnnotationQueueId: null,
     builderEvalSet: null,
     builderSelectedTraceIds: [],
   });
@@ -255,6 +256,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                   errors: Array.isArray(result?.errors) ? result.errors : [],
                   tableRows: mergedRows,
                   pendingAnnotations: new Map(),
+                  pendingAnnotationQueueId: null,
                 };
               });
             },
@@ -264,8 +266,10 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                 isEvaluating: false,
                 progressMessage: '',
                 errors: [error.message],
+                pendingAnnotationQueueId: null,
               }));
-            }
+            },
+            state.pendingAnnotationQueueId,
           );
         } catch (error) {
           setState((prev) => ({
@@ -273,6 +277,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
             isEvaluating: false,
             progressMessage: '',
             errors: [error instanceof Error ? error.message : 'Unknown error occurred'],
+            pendingAnnotationQueueId: null,
           }));
         }
       },
@@ -324,8 +329,8 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
       setCurrentAnnotationQueueId: (id: string | null) =>
         setState((prev) => ({ ...prev, currentAnnotationQueueId: id })),
 
-      setPendingAnnotations: (annotations: Map<string, Annotation>) =>
-        setState((prev) => ({ ...prev, pendingAnnotations: annotations })),
+      setPendingAnnotations: (annotations: Map<string, Annotation>, queueId: string) =>
+        setState((prev) => ({ ...prev, pendingAnnotations: annotations, pendingAnnotationQueueId: queueId })),
 
       // Builder actions
       setBuilderEvalSet: (evalSet: EvalSet | null) =>
@@ -374,7 +379,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           };
         }),
     }),
-    [state.traceFiles, state.traceMetadata, state.evalSetFile, state.selectedEvaluatorNames, state.judgeModel, state.threshold, state.trajectoryMatchType]
+    [state.traceFiles, state.traceMetadata, state.evalSetFile, state.selectedEvaluatorNames, state.judgeModel, state.threshold, state.trajectoryMatchType, state.pendingAnnotationQueueId]
   );
 
   return (

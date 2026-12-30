@@ -190,8 +190,8 @@ export function SessionCard({ session, isSelected, onSelect, onRemove, evaluatio
               </span>
             )}
 
-            {queueNames && queueNames.length > 0 && queueNames.map(name => (
-              <span key={name} style={{
+            {queueNames && queueNames.length > 0 && queueNames.map((name, i) => (
+              <span key={i} style={{
                 fontSize: '11px',
                 fontWeight: 600,
                 color: '#A855F7',

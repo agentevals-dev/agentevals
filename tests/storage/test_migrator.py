@@ -163,14 +163,14 @@ class TestMigratorLive:
 
     async def test_up_then_replay_is_noop(self, migrator):
         applied = await migrator.up()
-        assert applied == [1, 2, 3]
+        assert applied == [1, 2, 3, 4]
         again = await migrator.up()
         assert again == []
 
     async def test_version_after_up(self, migrator):
         await migrator.up()
         status = await migrator.status()
-        assert status.version == 3
+        assert status.version == 4
         assert status.dirty is False
 
     async def test_force_clears_dirty(self, migrator):

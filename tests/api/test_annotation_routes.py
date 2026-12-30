@@ -220,3 +220,45 @@ def test_postgres_backend_keeps_items_across_app_restarts(monkeypatch, mgr):
             assert [client.get(f"{path}/{part}").json() for part in ("session", "trace")] == saved
     finally:
         asyncio.run(drop_schema())
+
+
+def test_a_run_keeps_the_annotations_of_its_sessions(mgr, monkeypatch):
+    from agentevals.run.service import RunService
+    from agentevals.storage.repos.memory import MemoryRepos
+
+    app = create_app(trace_manager=mgr, enable_streaming=True)
+    repos = MemoryRepos.create()
+    app.state.run_service = RunService(repos.runs, repos.results, app.state.annotations)
+    client = TestClient(app)
+    queue = f"{BASE}/{client.post(BASE, json={'name': 'review'}).json()['data']['queueId']}"
+    _ingest(mgr, "s", "t1")
+    path = f"{queue}/items/{_add(client, queue).json()['data']['itemId']}"
+    client.put(f"{path}/annotation", json={"label": "doesnt_look_correct", "comment": "wrong tool"}).raise_for_status()
+
+    def evaluate(**form):
+        with client.stream(
+            "POST",
+            "/api/evaluate/stream",
+            files={"trace_files": ("s.json", client.get(f"{path}/trace").content, "application/json")},
+            data={
+                "config": json.dumps({"evaluators": [{"name": "tool_trajectory_avg_score", "type": "builtin"}]}),
+                **form,
+            },
+        ) as response:
+            frames = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+        return frames[-1]
+
+    done = evaluate(annotation_queue_id=queue.rsplit("/", 1)[1])
+    client.delete(queue).raise_for_status()
+    [saved] = client.get(f"/api/runs/{done['result']['runId']}/annotations").json()["data"]
+    assert (saved["traceId"], saved["sessionId"], saved["label"], saved["comment"]) == (
+        tid("t1"),
+        "s",
+        "doesnt_look_correct",
+        "wrong tool",
+    )
+
+    assert evaluate(annotation_queue_id="nope") == {"error": "annotation_queue_id must be a UUID"}
+    plain = evaluate()
+    assert client.get(f"/api/runs/{plain['result']['runId']}/annotations").json()["data"] == []
+    assert client.get(f"/api/runs/{uuid4()}/annotations").status_code == 404

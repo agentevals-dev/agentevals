@@ -75,6 +75,8 @@ class Evaluation:
     upload_filenames: list[str] | None = None
     # Stamped on the evaluation result records, and the recorded run's id.
     run_id: str | None = None
+    # The recorded run keeps this queue's annotations of the evaluated sessions.
+    annotation_queue_id: UUID | None = None
 
 
 def performance_events(traces: list[Trace], group_by: str, eval_set: EvalSet | None) -> list[Performance]:
@@ -200,6 +202,7 @@ async def persist_evaluation(
             trace_format=evaluation.trace_format,
             upload_filenames=evaluation.upload_filenames,
             run_result=result,
+            annotation_queue_id=evaluation.annotation_queue_id,
         )
         return str(run.run_id)
     except RunIdTaken as exc:

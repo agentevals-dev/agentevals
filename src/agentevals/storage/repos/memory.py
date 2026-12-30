@@ -9,11 +9,12 @@ this code replaces.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunStatus
+from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
 from . import AnnotationStorageFull, Repos, ResultRepository, RunRepository, SessionRepository
 
 if TYPE_CHECKING:
@@ -170,6 +171,7 @@ class MemoryAnnotationRepository:
         self._max_bytes = max_bytes
         self._queues: dict[UUID, AnnotationQueue] = {}
         self._items: dict[UUID, dict[UUID, tuple[AnnotationQueueItem, bytes, bytes]]] = {}
+        self._runs: dict[UUID, list[RunAnnotation]] = {}
         self._lock = asyncio.Lock()
 
     async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue:
@@ -233,6 +235,24 @@ class MemoryAnnotationRepository:
     async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool:
         async with self._lock:
             return self._items.get(queue_id, {}).pop(item_id, None) is not None
+
+    async def copy_to_run(self, run_id: UUID, queue_id: UUID, trace_ids: list[str]) -> int:
+        async with self._lock:
+            saved = self._runs.setdefault(run_id, [])
+            held = {a.trace_id for a in saved}
+            before = len(saved)
+            for item, _, _ in self._items.get(queue_id, {}).values():
+                first = (json.loads(item.summary).get("traceIds") or [None])[0]
+                if item.annotation and first in trace_ids and first not in held:
+                    held.add(first)
+                    saved.append(
+                        RunAnnotation(**item.annotation.model_dump(), trace_id=first, session_id=item.session_id)
+                    )
+            return len(saved) - before
+
+    async def list_run_annotations(self, run_id: UUID) -> list[RunAnnotation]:
+        async with self._lock:
+            return sorted(self._runs.get(run_id, []), key=lambda a: a.trace_id)
 
 
 class MemoryRepos(Repos):

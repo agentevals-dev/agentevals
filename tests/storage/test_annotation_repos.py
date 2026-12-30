@@ -9,7 +9,15 @@ from uuid import uuid4
 
 import pytest
 
-from agentevals.storage.models import Annotation, AnnotationQueue, AnnotationQueueItem
+from agentevals.storage.models import (
+    Annotation,
+    AnnotationQueue,
+    AnnotationQueueItem,
+    Run,
+    RunSpec,
+    RunStatus,
+    TraceTarget,
+)
 from agentevals.storage.repos import AnnotationStorageFull
 from agentevals.storage.repos.memory import MemoryAnnotationRepository
 
@@ -28,13 +36,15 @@ async def repo(request):
     import asyncpg
 
     from agentevals.storage.postgres.migrator import Migrator
-    from agentevals.storage.repos.postgres import PostgresAnnotationRepository
+    from agentevals.storage.repos.postgres import PostgresAnnotationRepository, PostgresRunRepository
 
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
     await pool.execute(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE')
     await Migrator(dsn=dsn, schema=SCHEMA, lock_timeout_s=10).up()
     try:
-        yield PostgresAnnotationRepository(pool, SCHEMA)
+        repo = PostgresAnnotationRepository(pool, SCHEMA)
+        repo.runs = PostgresRunRepository(pool, SCHEMA)
+        yield repo
     finally:
         await pool.execute(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE')
         await pool.close()
@@ -123,3 +133,41 @@ async def test_memory_refuses_items_over_its_budget():
     await repo.add_item(_item(queue), b"12", b"3456")
     with pytest.raises(AnnotationStorageFull):
         await repo.add_item(_item(queue, "s2"), b"12345", b"")
+
+
+async def _run(repo):
+    run = Run(
+        run_id=uuid4(),
+        status=RunStatus.QUEUED,
+        spec=RunSpec(approach="trace_replay", target=TraceTarget(kind="uploaded"), eval_config={}),
+    )
+    if hasattr(repo, "runs"):
+        await repo.runs.create(run)
+    return run.run_id
+
+
+async def test_copy_to_run_keeps_annotations_of_evaluated_sessions(repo):
+    queue = await _queue(repo)
+    items = {}
+    for session_id, trace_ids in (("kept", ["t1", "t2"]), ("not-scored", ["t9"]), ("unlabelled", ["t3"])):
+        item = _item(queue, session_id).model_copy(
+            update={"summary": f'{{"traceIds": {trace_ids!r}}}'.replace("'", '"')}
+        )
+        items[session_id] = await repo.add_item(item, b"v", b"t")
+    for session_id in ("kept", "not-scored"):
+        await repo.annotate(
+            queue.queue_id,
+            items[session_id].item_id,
+            Annotation(label="doesnt_look_correct", comment="no", annotated_at=NOW),
+        )
+    run_id = await _run(repo)
+
+    assert await repo.copy_to_run(run_id, queue.queue_id, ["t1", "t3", "missing"]) == 1
+    saved = await repo.list_run_annotations(run_id)
+    assert [(a.trace_id, a.session_id, a.label, a.comment, a.annotated_at) for a in saved] == [
+        ("t1", "kept", "doesnt_look_correct", "no", NOW)
+    ]
+
+    await repo.delete_queue(queue.queue_id)
+    assert await repo.list_run_annotations(run_id) == saved
+    assert await repo.copy_to_run(run_id, uuid4(), ["t1"]) == 0

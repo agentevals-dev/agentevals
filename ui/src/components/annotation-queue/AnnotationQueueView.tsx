@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { message, Popconfirm, Select } from 'antd';
 import { useTraceContext } from '../../context/TraceContext';
 import { AnnotationTable } from './AnnotationTable';
@@ -80,6 +80,16 @@ export function AnnotationQueueView() {
     return () => { active = false; };
   }, [queueId, itemsReload]);
 
+  const dirtyRef = useRef(false);
+  const setDirty = useCallback((dirty: boolean) => { dirtyRef.current = dirty; }, []);
+  const confirmDiscard = () => !dirtyRef.current || window.confirm('Discard the unsaved annotation?');
+
+  const closeItem = () => {
+    if (!confirmDiscard()) return;
+    dirtyRef.current = false;
+    setSelectedItemId(null);
+  };
+
   const selectQueue = (id: string | null) => {
     actions.setCurrentAnnotationQueueId(id);
     setSelectedItemId(null);
@@ -154,7 +164,7 @@ export function AnnotationQueueView() {
   const completedItems = items.filter(item => (item.summary.totals?.turns ?? 0) > 0);
 
   const handleContinueToEvaluation = async () => {
-    if (!goldenItem || !queueId) return;
+    if (!goldenItem || !queueId || !confirmDiscard()) return;
     setIsPreparingEvaluation(true);
 
     try {
@@ -172,7 +182,7 @@ export function AnnotationQueueView() {
         if (item.annotation) pendingAnnotations.set(item.summary.traceIds[0], item.annotation);
       }
 
-      actions.setPendingAnnotations(pendingAnnotations);
+      actions.setPendingAnnotations(pendingAnnotations, queueId);
       actions.setEvaluationOrigin('annotation-queue');
       await actions.setTraceFiles(traceFiles);
       actions.setEvalSet(evalSetFile);
@@ -219,7 +229,7 @@ export function AnnotationQueueView() {
           <div style={{ minWidth: '220px' }}>
             <Select
               value={queueId}
-              onChange={selectQueue}
+              onChange={(id) => { if (confirmDiscard()) { dirtyRef.current = false; selectQueue(id); } }}
               placeholder="Select a queue"
               style={{ width: '100%' }}
               options={annotationQueues.map(q => ({
@@ -350,6 +360,13 @@ export function AnnotationQueueView() {
         )}
       </div>
 
+      {queuesLoaded && queuesError && (
+        <div role="alert" style={{ margin: '0 48px 12px', fontSize: '13px', color: 'var(--status-failure)' }}>
+          {queuesError}. The list may be out of date.{' '}
+          <button onClick={reloadQueues} style={retryButtonStyle}>Retry</button>
+        </div>
+      )}
+
       <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
         {!queuesLoaded ? (
           <div style={{ padding: '80px 48px', textAlign: 'center' }}>
@@ -392,7 +409,8 @@ export function AnnotationQueueView() {
               queueId={currentQueue.queueId}
               item={selectedItem}
               onSave={(annotation) => handleSaveAnnotation(selectedItem.itemId, annotation)}
-              onClose={() => setSelectedItemId(null)}
+              onClose={closeItem}
+              onDirtyChange={setDirty}
             />
           </div>
         ) : (

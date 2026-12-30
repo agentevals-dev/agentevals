@@ -15,6 +15,7 @@ import type {
   ConvertTracesResponse,
   Run,
   RunStatus,
+  RunAnnotation,
   RunResultRow,
 } from '../lib/types';
 import { config } from '../config';
@@ -78,7 +79,8 @@ export async function evaluateTracesStreaming(
   onProgress: (message: string) => void,
   onTraceProgress: (traceId: string, status: string, partialResult?: TraceResult) => void,
   onComplete: (result: RunResult) => void,
-  onError: (error: Error) => void
+  onError: (error: Error) => void,
+  annotationQueueId?: string | null,
 ): Promise<void> {
   const formData = new FormData();
 
@@ -91,6 +93,7 @@ export async function evaluateTracesStreaming(
   }
 
   formData.append('config', JSON.stringify(evalConfig));
+  if (annotationQueueId) formData.append('annotation_queue_id', annotationQueueId);
 
   try {
     const response = await fetch(`${API_BASE_URL}/evaluate/stream`, {
@@ -195,6 +198,13 @@ export async function getRun(runId: string): Promise<Run> {
   if (response.status === 503) throw new StorageUnavailableError();
   if (!response.ok) throw new Error(`Failed to fetch run: ${response.statusText}`);
   return unwrap<Run>(response);
+}
+
+export async function getRunAnnotations(runId: string): Promise<RunAnnotation[]> {
+  const response = await fetch(`${config.api.endpoints.runs}/${runId}/annotations`);
+  if (response.status === 503) throw new StorageUnavailableError();
+  if (!response.ok) throw new Error(`Failed to fetch run annotations: ${response.statusText}`);
+  return unwrap<RunAnnotation[]>(response);
 }
 
 export async function getRunResults(runId: string): Promise<RunResultRow[]> {

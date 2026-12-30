@@ -117,6 +117,18 @@ class TestRecordEvalRun:
         assert listed[0].spec.target.kind == "uploaded"
         assert listed[0].spec.target.trace_files == ["trace-1.json"]
 
+    async def test_a_failed_annotation_copy_still_records_the_run(self, service):
+        _, repos = service
+
+        class Broken:
+            async def copy_to_run(self, *args):
+                raise RuntimeError("database gone")
+
+        svc = RunService(repos.runs, repos.results, Broken())
+        run = await self._record(svc, annotation_queue_id=uuid4())
+        assert run.status == RunStatus.SUCCEEDED
+        assert (await repos.runs.get(run.run_id)).status == RunStatus.SUCCEEDED
+
     async def test_persists_run_as_failed_when_errors_present(self, service):
         svc, repos = service
         run = await self._record(svc, run_result=self._run_result(errors=["loader failed"]))

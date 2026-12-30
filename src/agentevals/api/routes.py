@@ -13,7 +13,7 @@ import tempfile
 from collections.abc import AsyncIterator
 from contextlib import contextmanager
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -531,13 +531,22 @@ async def evaluate_traces_stream(
     config: str = Form(...),
     eval_set_file: UploadFile | None = File(None),
     credential_refs: str | None = Form(None),
+    annotation_queue_id: str | None = Form(None),
 ):
-    """Evaluate traces with real-time progress via SSE."""
+    """Evaluate traces with real-time progress via SSE.
+
+    With ``annotation_queue_id``, the recorded run keeps that queue's annotations of the evaluated sessions.
+    """
     temp_dir = tempfile.mkdtemp()
     upload_filenames = [tf.filename for tf in trace_files if tf.filename]
 
     async def events():
         try:
+            try:
+                queue_id = UUID(annotation_queue_id) if annotation_queue_id else None
+            except ValueError:
+                yield _sse_error("annotation_queue_id must be a UUID")
+                return
             try:
                 config_dict = _config_json(config)
                 cred_refs = _credential_refs_form(credential_refs)
@@ -571,6 +580,7 @@ async def evaluate_traces_stream(
                 eval_set_dict=_load_eval_set_dict(eval_set_path),
                 trace_format=eval_config.trace_format,
                 upload_filenames=upload_filenames,
+                annotation_queue_id=queue_id,
             )
             async for frame in _sse_evaluation(evaluation, request):
                 yield frame

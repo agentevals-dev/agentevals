@@ -553,6 +553,11 @@ export interface Annotation {
   annotatedAt: string;
 }
 
+export interface RunAnnotation extends Annotation {
+  traceId: string;
+  sessionId: string;
+}
+
 export interface AnnotationQueueItem {
   itemId: string;
   sessionId: string;

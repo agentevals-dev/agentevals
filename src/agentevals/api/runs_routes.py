@@ -23,7 +23,7 @@ from pydantic import ConfigDict
 from pydantic.alias_generators import to_camel
 
 from ..run.service import RunService, RunSubmitConflict
-from ..storage.models import Result, Run, RunSpec, RunStatus
+from ..storage.models import Result, Run, RunAnnotation, RunSpec, RunStatus
 from .models import CamelModel, StandardResponse
 from .redact import redact_run
 
@@ -119,6 +119,14 @@ async def list_run_results(run_id: UUID, request: Request):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"run {run_id} not found")
     results = await service.list_results(run_id)
     return StandardResponse(data=results)
+
+
+@runs_router.get("/runs/{run_id}/annotations", response_model=StandardResponse[list[RunAnnotation]])
+async def list_run_annotations(run_id: UUID, request: Request):
+    service = _service(request)
+    if await service.get(run_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"run {run_id} not found")
+    return StandardResponse(data=await service.list_annotations(run_id))
 
 
 @runs_router.post("/runs/{run_id}/cancel", response_model=StandardResponse[Run])

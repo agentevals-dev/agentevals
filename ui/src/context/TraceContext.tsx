@@ -45,6 +45,8 @@ export interface TraceState {
   annotationQueues: AnnotationQueue[];
   currentAnnotationQueueId: string | null;
   pendingAnnotations: Map<string, Annotation>;
+  // The run recorded for the next evaluation keeps this queue's annotations.
+  pendingAnnotationQueueId: string | null;
 
   // Builder state
   builderEvalSet: EvalSet | null;
@@ -73,7 +75,7 @@ export interface TraceContextType {
     // Annotation queue actions
     refreshAnnotationQueues: () => Promise<void>;
     setCurrentAnnotationQueueId: (id: string | null) => void;
-    setPendingAnnotations: (annotations: Map<string, Annotation>) => void;
+    setPendingAnnotations: (annotations: Map<string, Annotation>, queueId: string) => void;
 
     // Builder actions
     setBuilderEvalSet: (evalSet: EvalSet | null) => void;

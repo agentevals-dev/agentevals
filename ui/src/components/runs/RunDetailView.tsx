@@ -9,8 +9,8 @@ import {
   ChevronRight,
   ChevronDown,
 } from 'lucide-react';
-import type { Run, RunResultRow, ResultStatus2, ToolCallComparison } from '../../lib/types';
-import { getRun, getRunResults, StorageUnavailableError } from '../../api/client';
+import type { Run, RunAnnotation, RunResultRow, ResultStatus2, ToolCallComparison } from '../../lib/types';
+import { getRun, getRunAnnotations, getRunResults, StorageUnavailableError } from '../../api/client';
 import { STATUS_COLORS, formatDuration, formatTimestamp, passRate, runDurationMs } from './runHistory';
 
 interface RunDetailViewProps {
@@ -30,6 +30,16 @@ function formatToolCall(tc: ToolCallComparison): string {
   return `${tc.name ?? '?'}(${args})`;
 }
 
+function RunAnnotationBadge({ annotation }: { annotation: RunAnnotation }) {
+  const correct = annotation.label === 'looks_correct';
+  return (
+    <span css={annotationStyle} title={`Annotated ${formatTimestamp(annotation.annotatedAt)}`}>
+      <span aria-label={correct ? 'Looks correct' : "Doesn't look correct"}>{correct ? '👍' : '👎'}</span>
+      {annotation.comment && <span css={annotationCommentStyle}>{annotation.comment}</span>}
+    </span>
+  );
+}
+
 export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) => {
   const [run, setRun] = useState<Run | null>(null);
   const [results, setResults] = useState<RunResultRow[]>([]);
@@ -37,6 +47,8 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showGolden, setShowGolden] = useState(false);
+  // null when they could not be loaded; the scores still show.
+  const [annotations, setAnnotations] = useState<Map<string, RunAnnotation> | null>(new Map());
 
   useEffect(() => {
     let active = true;
@@ -44,10 +56,15 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
       setLoading(true);
       setError(null);
       try {
-        const [r, rows] = await Promise.all([getRun(runId), getRunResults(runId)]);
+        const [r, rows, saved] = await Promise.all([
+          getRun(runId),
+          getRunResults(runId),
+          getRunAnnotations(runId).catch(() => null),
+        ]);
         if (!active) return;
         setRun(r);
         setResults(rows);
+        setAnnotations(saved && new Map(saved.map(a => [a.traceId, a])));
       } catch (err) {
         if (!active) return;
         setError(
@@ -173,6 +190,7 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
 
           <section css={cardStyle}>
             <h2>Results</h2>
+            {annotations === null && <p css={mutedStyle}>Annotations could not be loaded.</p>}
             {groupedResults.length === 0 ? (
               <p css={mutedStyle}>No per-result rows persisted for this run.</p>
             ) : (
@@ -182,6 +200,9 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
                     <span css={monoStyle}>{caseName}</span>
                     {rows[0]?.traceId && rows[0].traceId !== caseName && (
                       <span css={subtleMonoStyle}>trace {rows[0].traceId.slice(0, 12)}</span>
+                    )}
+                    {rows[0]?.traceId && annotations?.get(rows[0].traceId) && (
+                      <RunAnnotationBadge annotation={annotations.get(rows[0].traceId)!} />
                     )}
                   </div>
                   {rows.map(row => {
@@ -534,4 +555,21 @@ const errorStyle = css`
   background: rgba(255, 87, 87, 0.08);
   color: var(--status-failure);
   font-size: 0.875rem;
+`;
+
+const annotationStyle = css`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 13px;
+`;
+
+const annotationCommentStyle = css`
+  color: var(--text-secondary);
+  font-size: 12px;
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 `;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AnnotationQueueItem, Annotation, AnnotationLabel } from '../../lib/types';
 import { startedAtIso, totalTokens as countTokens } from '../../lib/liveSessions';
 import { SavedConversation } from './SavedConversation';
@@ -8,13 +8,23 @@ interface AnnotationDetailPanelProps {
   item: AnnotationQueueItem;
   onSave: (annotation: Pick<Annotation, 'label' | 'comment'>) => Promise<boolean>;
   onClose: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }
 
-export function AnnotationDetailPanel({ queueId, item, onSave, onClose }: AnnotationDetailPanelProps) {
+export function AnnotationDetailPanel({ queueId, item, onSave, onClose, onDirtyChange }: AnnotationDetailPanelProps) {
   const [label, setLabel] = useState<AnnotationLabel | null>(item.annotation?.label ?? null);
   const [comment, setComment] = useState(item.annotation?.comment ?? '');
   const [saved, setSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const dirty = label !== (item.annotation?.label ?? null) || comment !== (item.annotation?.comment ?? '');
+  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   const handleSave = async () => {
     if (!label || isSaving) return;

@@ -152,6 +152,13 @@ class AnnotationQueue(BaseModel):
     created_at: datetime = Field(default_factory=_now)
 
 
+class RunAnnotation(Annotation):
+    """An annotation as a run was scored with it. ``trace_id`` is the session's earliest trace."""
+
+    trace_id: str
+    session_id: str
+
+
 class AnnotationQueueItem(BaseModel):
     """A queued session. ``summary`` is a protojson ``SessionSummary``; the session and trace are read separately."""
 
