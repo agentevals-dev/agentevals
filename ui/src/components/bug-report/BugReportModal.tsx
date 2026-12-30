@@ -52,12 +52,9 @@ function serializeAppState(state: TraceState, metrics: MetricMetadata[]): Record
     ),
     tableRowCount: state.tableRows.size,
     resultCount: state.results.length,
+    // Queues are shared with other users, so the report keeps counts, not their names or ids.
     annotationQueueCount: state.annotationQueues.length,
-    annotationQueues: state.annotationQueues.map((q) => ({
-      id: q.queueId,
-      name: q.name,
-      itemCount: q.sessionIds.length,
-    })),
+    annotationQueueItemCounts: state.annotationQueues.map((q) => q.sessionIds.length),
   };
 }
 

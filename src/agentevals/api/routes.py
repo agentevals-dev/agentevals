@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ import shutil
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -25,8 +27,10 @@ from ..adk_bridge import invocation_to_dict, to_adk_invocations
 from ..builtin_metrics import metric_catalog
 from ..config import EvalParams, EvalRunConfig
 from ..genai.extract import extract_conversation
+from ..genai.grouping import conversation_key
 from ..loader import load_traces
 from ..loader.otlp import OtlpJsonLoader
+from ..otel.model import Trace
 from ..resolvers import (
     reset_resolved_credentials,
     resolve_credential_refs,
@@ -50,6 +54,7 @@ from .evaluation import (
     Progress,
     evaluate,
     persist_evaluation,
+    read_queue_annotations,
     stream_evaluation,
 )
 from .models import (
@@ -264,7 +269,7 @@ def _sse_event(event: EvaluationEvent) -> str:
                 )
             )
         )
-    return _sse(SSEDoneEvent(result=_camel_keys(event.result.model_dump(by_alias=True))))
+    return _sse(SSEDoneEvent(result=_camel_keys(event.result.model_dump(by_alias=True)), annotations=event.annotations))
 
 
 async def _sse_evaluation(evaluation: Evaluation, request: Request) -> AsyncIterator[str]:
@@ -347,6 +352,12 @@ async def validate_eval_set(
 
     finally:
         shutil.rmtree(temp_dir)
+
+
+def _session_name(trace: Trace, filename: str) -> str | None:
+    """The trace's ``agentevals.session_name``, else a name taken from its file name."""
+    kind, value = conversation_key(trace)
+    return value if kind == "name" else _session_name_from_filename(filename)
 
 
 def _session_name_from_filename(filename: str) -> str | None:
@@ -444,7 +455,7 @@ async def convert_trace_files(
                 start_time=meta_dict.get("start_time"),
                 user_input_preview=meta_dict.get("user_input_preview"),
                 final_output_preview=meta_dict.get("final_output_preview"),
-                session_name=_session_name_from_filename(trace_to_filename.get(first.trace_id, "")),
+                session_name=_session_name(first, trace_to_filename.get(first.trace_id, "")),
             )
             entries.append(
                 TraceConversionEntry(
@@ -532,10 +543,12 @@ async def evaluate_traces_stream(
     eval_set_file: UploadFile | None = File(None),
     credential_refs: str | None = Form(None),
     annotation_queue_id: str | None = Form(None),
+    annotation_item_ids: str | None = Form(None),
 ):
     """Evaluate traces with real-time progress via SSE.
 
-    With ``annotation_queue_id``, the recorded run keeps that queue's annotations of the evaluated sessions.
+    With ``annotation_queue_id``, the recorded run keeps that queue's annotations of the evaluated sessions,
+    as they were when the evaluation started.
     """
     temp_dir = tempfile.mkdtemp()
     upload_filenames = [tf.filename for tf in trace_files if tf.filename]
@@ -544,8 +557,16 @@ async def evaluate_traces_stream(
         try:
             try:
                 queue_id = UUID(annotation_queue_id) if annotation_queue_id else None
+                item_ids = _uuid_list(annotation_item_ids) if annotation_item_ids else None
+                if (queue_id is None) != (item_ids is None):
+                    raise ValueError("pass both or neither")
+                if item_ids is not None and len(set(item_ids)) > _MAX_ANNOTATION_ITEMS:
+                    raise ValueError("too many item ids")
             except ValueError:
-                yield _sse_error("annotation_queue_id must be a UUID")
+                yield _sse_error(
+                    "annotation_queue_id must be a UUID and annotation_item_ids a JSON list of at most "
+                    f"{_MAX_ANNOTATION_ITEMS} UUIDs; pass both or neither"
+                )
                 return
             try:
                 config_dict = _config_json(config)
@@ -556,6 +577,13 @@ async def evaluate_traces_stream(
             except HTTPException as exc:
                 yield _sse_error(exc.detail)
                 return
+            annotations = None
+            if queue_id and item_ids is not None:
+                # Read before scoring, so later edits do not change what the run keeps. A label only
+                # attaches to its item's saved trace, uploaded unchanged.
+                digests = {await asyncio.to_thread(_file_digest, p) for p in trace_paths}
+                repo = getattr(request.app.state, "annotations", None)
+                annotations = await read_queue_annotations(repo, queue_id, item_ids, digests)
 
             traces = []
             load_errors: list[str] = []
@@ -564,6 +592,10 @@ async def evaluate_traces_stream(
                     traces.extend(load_traces(path, format=eval_config.trace_format))
                 except Exception as exc:
                     load_errors.append(f"Failed to load trace file '{os.path.basename(path)}': {exc}")
+            if annotations and len({t.trace_id for t in traces}) < len(traces):
+                # A trace id in two files merges an unchanged copy with an edited one; no label is safe then.
+                logger.warning("Not keeping queue labels: a trace id appears in more than one uploaded file")
+                annotations = []
             eval_set = None
             if eval_set_path:
                 try:
@@ -580,7 +612,7 @@ async def evaluate_traces_stream(
                 eval_set_dict=_load_eval_set_dict(eval_set_path),
                 trace_format=eval_config.trace_format,
                 upload_filenames=upload_filenames,
-                annotation_queue_id=queue_id,
+                annotations=annotations,
             )
             async for frame in _sse_evaluation(evaluation, request):
                 yield frame
@@ -588,6 +620,25 @@ async def evaluate_traces_stream(
             shutil.rmtree(temp_dir)
 
     return _event_stream(events())
+
+
+# One item per uploaded file, and an upload holds at most 1,000 files.
+_MAX_ANNOTATION_ITEMS = 1000
+
+
+def _file_digest(path: str) -> bytes:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def _uuid_list(raw: str) -> list[UUID]:
+    values = json.loads(raw)
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        raise ValueError("not a JSON list of strings")
+    return [UUID(v) for v in values]
 
 
 def _parse_json_request(request: EvaluateJsonRequest):

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from ..config import EvalParams
+from ..storage.models import RunAnnotation
 
 T = TypeVar("T")
 
@@ -205,6 +206,7 @@ class SSEPerformanceMetricsEvent(CamelModel):
 class SSEDoneEvent(CamelModel):
     done: bool = True
     result: dict[str, Any]
+    annotations: list[RunAnnotation] | None = None
 
 
 class SSEErrorEvent(CamelModel):

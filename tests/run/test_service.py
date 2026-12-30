@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from agentevals.config import BuiltinMetricDef, EvalParams
 from agentevals.run.service import RunIdTaken, RunService, RunSubmitConflict
 from agentevals.runner import MetricResult, RunResult, TraceResult
-from agentevals.storage.models import RunSpec, RunStatus, TraceTarget
+from agentevals.storage.models import RunAnnotation, RunSpec, RunStatus, TraceTarget
 from agentevals.storage.repos.memory import MemoryRepos
 
 
@@ -121,11 +122,14 @@ class TestRecordEvalRun:
         _, repos = service
 
         class Broken:
-            async def copy_to_run(self, *args):
+            async def add_run_annotations(self, *args):
                 raise RuntimeError("database gone")
 
         svc = RunService(repos.runs, repos.results, Broken())
-        run = await self._record(svc, annotation_queue_id=uuid4())
+        held = RunAnnotation(
+            label="looks_correct", annotated_at=datetime.now(timezone.utc), trace_id="trace-1", session_id="s"
+        )
+        run = await self._record(svc, annotations=[held])
         assert run.status == RunStatus.SUCCEEDED
         assert (await repos.runs.get(run.run_id)).status == RunStatus.SUCCEEDED
 

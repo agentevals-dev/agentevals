@@ -73,27 +73,47 @@ class AnnotationStorageFull(RuntimeError):
     """The in-memory backend has no room for another session copy."""
 
 
+class AnnotationConflict(RuntimeError):
+    """Someone saved the item's annotation after the version the writer read. ``item`` is the newer one."""
+
+    def __init__(self, item: AnnotationQueueItem):
+        super().__init__("the annotation changed since it was read")
+        self.item = item
+
+
 class AnnotationRepository(Protocol):
     async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue: ...
     async def list_queues(self) -> list[AnnotationQueue]:
-        """Oldest first, with the session ids each queue holds, in item order."""
+        """Oldest first, with the session and primary trace ids each queue holds, in item order."""
 
     async def delete_queue(self, queue_id: UUID) -> bool: ...
     async def add_item(
         self, item: AnnotationQueueItem, session_gzip: bytes, trace_gzip: bytes
     ) -> AnnotationQueueItem | None:
-        """Insert the item. If the queue already holds its session id, returns that item unchanged.
+        """Insert the item. If the queue already holds its session id or primary trace id, returns that item unchanged.
         ``None`` when the queue does not exist."""
 
-    async def list_items(self, queue_id: UUID, *, limit: int, offset: int = 0) -> list[AnnotationQueueItem] | None:
-        """Oldest first. ``None`` when the queue does not exist."""
+    async def list_items(
+        self, queue_id: UUID, *, limit: int, after: tuple[datetime, UUID] | None = None
+    ) -> list[AnnotationQueueItem] | None:
+        """Ordered by ``(created_at, item_id)``, starting after the ``after`` key. ``None`` when the queue
+        does not exist."""
 
     async def get_session(self, queue_id: UUID, item_id: UUID) -> bytes | None: ...
     async def get_trace(self, queue_id: UUID, item_id: UUID) -> bytes | None: ...
-    async def annotate(self, queue_id: UUID, item_id: UUID, annotation: Annotation) -> AnnotationQueueItem | None: ...
+    async def annotate(
+        self, queue_id: UUID, item_id: UUID, annotation: Annotation, replaces: datetime | None
+    ) -> AnnotationQueueItem | None:
+        """Save when the stored ``annotated_at`` equals ``replaces`` (``None``: no annotation yet), else raise
+        :class:`AnnotationConflict`. ``None`` when the item does not exist."""
+
     async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool: ...
-    async def copy_to_run(self, run_id: UUID, queue_id: UUID, trace_ids: list[str]) -> int:
-        """Copy to the run the annotations of the queued sessions whose earliest trace is in ``trace_ids``."""
+    async def list_annotations(self, queue_id: UUID, item_ids: list[UUID] | None = None) -> list[RunAnnotation]:
+        """The queue's annotated items, keyed by primary trace id, limited to ``item_ids`` when given.
+        Empty when the queue does not exist."""
+
+    async def add_run_annotations(self, run_id: UUID, annotations: list[RunAnnotation]) -> int:
+        """Save annotations for the run, skipping (trace id, session id) pairs it already holds. Returns how many were saved."""
 
     async def list_run_annotations(self, run_id: UUID) -> list[RunAnnotation]: ...
 

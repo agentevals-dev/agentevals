@@ -16,20 +16,35 @@ export function LiveStreamingView() {
   const [isPreparingEvaluation, setIsPreparingEvaluation] = useState(false);
   const [otlpPorts, setOtlpPorts] = useState<{ httpPort: number; grpcPort: number } | null>(null);
 
+  // Keeps the queue entry point visible after a failed reload, so the user can open the queues and retry.
+  const [queuesStale, setQueuesStale] = useState(false);
+  const refreshQueues = () => actions.refreshAnnotationQueues().then(() => setQueuesStale(false), (error) => {
+    setQueuesStale(true);
+    warnQueuesStale(error);
+  });
+  const warnQueuesStale = (error: unknown) => message.warning(
+    `Could not reload the annotation queues (${error instanceof Error ? error.message : 'unknown error'}). `
+    + 'Queue badges may be out of date. Open Annotation Queues to retry.',
+  );
+
   useEffect(() => {
     getConfig().then(cfg => setOtlpPorts(cfg.otlp ?? null)).catch(() => {});
+    // Other users can create or fill queues while this page was elsewhere.
+    refreshQueues();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const totalQueuedSessions = state.annotationQueues.reduce((sum, q) => sum + q.sessionIds.length, 0);
 
   const handleAddToQueue = async (session: Session, queueId: string) => {
     try {
-      await addQueueItem(queueId, sessionId(session));
-      actions.setCurrentAnnotationQueueId(queueId);
+      await addQueueItem(queueId, sessionId(session), primaryTraceId(session));
+      // A slow add must not switch the queue under an editor the user opened since.
+      if (mountedRef.current) actions.setCurrentAnnotationQueueId(queueId);
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'Failed to add the session to the queue');
     }
-    await actions.refreshAnnotationQueues().catch(() => {});
+    await refreshQueues();
   };
 
   const handleCreateAndAddToQueue = async (session: Session, name: string) => {
@@ -41,10 +56,10 @@ export function LiveStreamingView() {
     }
   };
 
-  const getQueueNamesForSession = (id: string): string[] =>
-    state.annotationQueues
-      .filter(q => q.sessionIds.includes(id))
-      .map(q => q.name);
+  const getQueueNamesForSession = (session: Session): string[] => {
+    const traceId = primaryTraceId(session);
+    return traceId ? state.annotationQueues.filter(q => q.primaryTraceIds.includes(traceId)).map(q => q.name) : [];
+  };
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -348,7 +363,7 @@ export function LiveStreamingView() {
         )}
       </div>
 
-      {totalQueuedSessions > 0 && (
+      {(state.annotationQueues.length > 0 || queuesStale) && (
         <div style={{
           padding: '16px 20px',
           background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.08) 0%, rgba(124, 58, 237, 0.08) 100%)',
@@ -558,7 +573,7 @@ export function LiveStreamingView() {
                     annotationQueues={state.annotationQueues}
                     onAddToQueue={(queueId) => handleAddToQueue(session, queueId)}
                     onCreateAndAddToQueue={(name) => handleCreateAndAddToQueue(session, name)}
-                    queueNames={getQueueNamesForSession(sessionId(session))}
+                    queueNames={getQueueNamesForSession(session)}
                   />
                 ))}
               </div>
@@ -594,7 +609,7 @@ export function LiveStreamingView() {
                     annotationQueues={state.annotationQueues}
                     onAddToQueue={(queueId) => handleAddToQueue(session, queueId)}
                     onCreateAndAddToQueue={(name) => handleCreateAndAddToQueue(session, name)}
-                    queueNames={getQueueNamesForSession(sessionId(session))}
+                    queueNames={getQueueNamesForSession(session)}
                   />
                 ))}
               </div>

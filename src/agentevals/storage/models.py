@@ -149,11 +149,13 @@ class AnnotationQueue(BaseModel):
     queue_id: UUID
     name: str
     session_ids: list[str] = Field(default_factory=list)
+    primary_trace_ids: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=_now)
 
 
 class RunAnnotation(Annotation):
-    """An annotation as a run was scored with it. ``trace_id`` is the session's earliest trace."""
+    """An annotation as a run was scored with it. ``trace_id`` is the trace id of the result it labels.
+    One result can carry several, one per queued session that its group merged."""
 
     trace_id: str
     session_id: str
@@ -165,6 +167,8 @@ class AnnotationQueueItem(BaseModel):
     item_id: UUID
     queue_id: UUID
     session_id: str
+    # The session's earliest trace: the trace id its evaluation result carries.
+    primary_trace_id: str
     summary: str
     annotation: Annotation | None = None
     created_at: datetime = Field(default_factory=_now)

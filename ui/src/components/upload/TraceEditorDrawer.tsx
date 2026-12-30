@@ -95,9 +95,13 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
     actions.setTraceFiles(newFiles);
 
     setDirty(false);
-    message.success('Trace file updated');
+    if (state.annotationSource) {
+      message.warning('Trace file updated. The queue annotations no longer apply to this evaluation.');
+    } else {
+      message.success('Trace file updated');
+    }
     onClose();
-  }, [parsedFile, traceGroups, editMappings, file.name, fileIndex, state.traceFiles, actions, onClose]);
+  }, [parsedFile, traceGroups, editMappings, file.name, fileIndex, state.traceFiles, state.annotationSource, actions, onClose]);
 
   const handleInvocationChange = useCallback((traceIdx: number, invIdx: number, updated: Invocation) => {
     setTraceGroups(prev => {

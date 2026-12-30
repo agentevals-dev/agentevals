@@ -9,13 +9,12 @@ this code replaces.
 from __future__ import annotations
 
 import asyncio
-import json
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
-from . import AnnotationStorageFull, Repos, ResultRepository, RunRepository, SessionRepository
+from . import AnnotationConflict, AnnotationStorageFull, Repos, ResultRepository, RunRepository, SessionRepository
 
 if TYPE_CHECKING:
     from ...streaming.session import TraceSession
@@ -173,6 +172,8 @@ class MemoryAnnotationRepository:
         self._items: dict[UUID, dict[UUID, tuple[AnnotationQueueItem, bytes, bytes]]] = {}
         self._runs: dict[UUID, list[RunAnnotation]] = {}
         self._lock = asyncio.Lock()
+        # Bytes held by every stored item, kept up to date under the lock.
+        self._held = 0
 
     async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue:
         async with self._lock:
@@ -183,13 +184,18 @@ class MemoryAnnotationRepository:
     async def list_queues(self) -> list[AnnotationQueue]:
         async with self._lock:
             return [
-                q.model_copy(update={"session_ids": [item.session_id for item, _, _ in self._items[i].values()]})
+                q.model_copy(
+                    update={
+                        "session_ids": [item.session_id for item, _, _ in self._items[i].values()],
+                        "primary_trace_ids": [item.primary_trace_id for item, _, _ in self._items[i].values()],
+                    }
+                )
                 for i, q in self._queues.items()
             ]
 
     async def delete_queue(self, queue_id: UUID) -> bool:
         async with self._lock:
-            self._items.pop(queue_id, None)
+            self._held -= sum(_entry_size(e) for e in self._items.pop(queue_id, {}).values())
             return self._queues.pop(queue_id, None) is not None
 
     async def add_item(
@@ -200,18 +206,24 @@ class MemoryAnnotationRepository:
             if items is None:
                 return None
             for existing, _, _ in items.values():
-                if existing.session_id == item.session_id:
+                if existing.session_id == item.session_id or existing.primary_trace_id == item.primary_trace_id:
                     return existing
-            held = sum(len(i.summary) + len(s) + len(t) for q in self._items.values() for i, s, t in q.values())
-            if held + len(item.summary) + len(session_gzip) + len(trace_gzip) > self._max_bytes:
+            entry = (item, session_gzip, trace_gzip)
+            if self._held + _entry_size(entry) > self._max_bytes:
                 raise AnnotationStorageFull("annotation memory is full, delete a queue or configure Postgres")
-            items[item.item_id] = (item, session_gzip, trace_gzip)
+            items[item.item_id] = entry
+            self._held += _entry_size(entry)
             return item
 
-    async def list_items(self, queue_id: UUID, *, limit: int, offset: int = 0) -> list[AnnotationQueueItem] | None:
+    async def list_items(
+        self, queue_id: UUID, *, limit: int, after: tuple[datetime, UUID] | None = None
+    ) -> list[AnnotationQueueItem] | None:
         async with self._lock:
             items = self._items.get(queue_id)
-            return None if items is None else [i for i, _, _ in items.values()][offset : offset + limit]
+            if items is None:
+                return None
+            ordered = sorted((i for i, _, _ in items.values()), key=lambda i: (i.created_at, i.item_id))
+            return [i for i in ordered if after is None or (i.created_at, i.item_id) > after][:limit]
 
     async def get_session(self, queue_id: UUID, item_id: UUID) -> bytes | None:
         async with self._lock:
@@ -223,36 +235,63 @@ class MemoryAnnotationRepository:
             entry = self._items.get(queue_id, {}).get(item_id)
             return entry[2] if entry else None
 
-    async def annotate(self, queue_id: UUID, item_id: UUID, annotation: Annotation) -> AnnotationQueueItem | None:
+    async def annotate(
+        self, queue_id: UUID, item_id: UUID, annotation: Annotation, replaces: datetime | None
+    ) -> AnnotationQueueItem | None:
         async with self._lock:
             entry = self._items.get(queue_id, {}).get(item_id)
             if entry is None:
                 return None
+            if (entry[0].annotation.annotated_at if entry[0].annotation else None) != replaces:
+                raise AnnotationConflict(entry[0])
             item = entry[0].model_copy(update={"annotation": annotation})
+            growth = _size(item) - _size(entry[0])
+            if self._held + growth > self._max_bytes:
+                raise AnnotationStorageFull("annotation memory is full, delete a queue or configure Postgres")
+            self._held += growth
             self._items[queue_id][item_id] = (item, *entry[1:])
             return item
 
     async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool:
         async with self._lock:
-            return self._items.get(queue_id, {}).pop(item_id, None) is not None
+            entry = self._items.get(queue_id, {}).pop(item_id, None)
+            if entry is not None:
+                self._held -= _entry_size(entry)
+            return entry is not None
 
-    async def copy_to_run(self, run_id: UUID, queue_id: UUID, trace_ids: list[str]) -> int:
+    async def list_annotations(self, queue_id: UUID, item_ids: list[UUID] | None = None) -> list[RunAnnotation]:
+        async with self._lock:
+            return [
+                RunAnnotation(
+                    **item.annotation.model_dump(), trace_id=item.primary_trace_id, session_id=item.session_id
+                )
+                for item, _, _ in self._items.get(queue_id, {}).values()
+                if item.annotation and (item_ids is None or item.item_id in item_ids)
+            ]
+
+    async def add_run_annotations(self, run_id: UUID, annotations: list[RunAnnotation]) -> int:
         async with self._lock:
             saved = self._runs.setdefault(run_id, [])
-            held = {a.trace_id for a in saved}
+            held = {(a.trace_id, a.session_id) for a in saved}
             before = len(saved)
-            for item, _, _ in self._items.get(queue_id, {}).values():
-                first = (json.loads(item.summary).get("traceIds") or [None])[0]
-                if item.annotation and first in trace_ids and first not in held:
-                    held.add(first)
-                    saved.append(
-                        RunAnnotation(**item.annotation.model_dump(), trace_id=first, session_id=item.session_id)
-                    )
+            for a in annotations:
+                if (a.trace_id, a.session_id) not in held:
+                    held.add((a.trace_id, a.session_id))
+                    saved.append(a)
             return len(saved) - before
 
     async def list_run_annotations(self, run_id: UUID) -> list[RunAnnotation]:
         async with self._lock:
-            return sorted(self._runs.get(run_id, []), key=lambda a: a.trace_id)
+            return sorted(self._runs.get(run_id, []), key=lambda a: (a.trace_id, a.session_id))
+
+
+def _entry_size(entry: tuple[AnnotationQueueItem, bytes, bytes]) -> int:
+    return _size(entry[0]) + len(entry[1]) + len(entry[2])
+
+
+def _size(item: AnnotationQueueItem) -> int:
+    comment = item.annotation.comment if item.annotation else ""
+    return len(item.summary.encode()) + len(comment.encode())
 
 
 class MemoryRepos(Repos):

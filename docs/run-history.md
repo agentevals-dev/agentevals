@@ -95,6 +95,12 @@ Open **Run History** from the sidebar. It reads from `GET /api/runs`, so it show
 
 Run detail is an *evaluation record*, not a full trace record. It faithfully shows the expected behavior, each metric's pass or fail, and (for trajectory metrics) where the actual tool calls diverged. It does not retain the raw trace spans or timeline, and text-similarity metrics keep only their score, not the actual response text. To replay a full trace, use the live inspector at evaluation time.
 
+### Annotation queues
+
+An annotation queue stores a full copy of each session that you add to it. The copy includes the conversation, the prompts, the responses and the raw trace. With Postgres, the server keeps this data until you delete the item or the queue. With in-memory storage, the server loses all queues when it restarts.
+
+When you score a queue, the server reads its annotations at the start of the evaluation. The run keeps a copy of the annotations for the sessions that it scored. If you change or delete the queue later, the run still shows these annotations.
+
 ## Agent identity and grouping
 
 Runs group by **agent** using the OpenTelemetry `service.name` resource attribute, the cross-framework identifier for a service. Set it on your agent with the standard `OTEL_SERVICE_NAME` environment variable:

@@ -71,18 +71,22 @@ def _resource_groups(items: Iterable[Any]) -> list[list[Any]]:
     return list(groups.values())
 
 
-def _traces(snapshots: Iterable[TraceSnapshot]) -> list[Trace]:
+def _built(snapshots: Iterable[TraceSnapshot]) -> tuple[list[Trace], list[LogRecord]]:
+    """The traces, and the logs whose trace has no span here."""
     spans: list[Span] = []
     logs: list[LogRecord] = []
     for snap in snapshots:
         spans.extend(snap.spans)
         logs.extend(snap.logs)
-    traces, _ = build_traces(spans, logs)
-    return traces
+    return build_traces(spans, logs)
 
 
-def _document(session_id: str, traces: list[Trace]) -> dict:
-    document = encode_traces(traces)
+def _traces(snapshots: Iterable[TraceSnapshot]) -> list[Trace]:
+    return _built(snapshots)[0]
+
+
+def _document(session_id: str, snapshots: Iterable[TraceSnapshot]) -> dict:
+    document = encode_traces(*_built(snapshots))
     stamp = {"key": SESSION_NAME, "value": {"stringValue": session_id}}
     for group in (*document.get("resourceSpans", []), *document.get("resourceLogs", [])):
         resource = group.setdefault("resource", {})
@@ -96,6 +100,7 @@ class SessionCapture:
     """A session copy that outlives the live store: protojson summary and ``Session``, and OTLP/JSON bytes."""
 
     summary: str
+    primary_trace_id: str
     view: bytes
     document: bytes
 
@@ -293,7 +298,7 @@ class LiveManager:
     def session_document(self, session: LiveSession | str) -> dict:
         """The session as one OTLP/JSON document, every resource stamped with ``agentevals.session_name``."""
         session_id = session if isinstance(session, str) else session.session_id
-        return _document(session_id, self.session_traces(session_id))
+        return _document(session_id, self.store.snapshot(session_id))
 
     async def capture(self, session: LiveSession) -> SessionCapture:
         """The session's view and export, both from one snapshot."""
@@ -305,8 +310,9 @@ class LiveManager:
         view = session_view(facts, conversation, spans)
         return SessionCapture(
             summary=json_format.MessageToJson(view.summary, indent=None),
+            primary_trace_id=view.summary.trace_ids[0] if view.summary.trace_ids else "",
             view=json_format.MessageToJson(view, indent=None).encode(),
-            document=json.dumps(_document(facts.session_id, _traces(snapshots))).encode(),
+            document=json.dumps(_document(facts.session_id, snapshots)).encode(),
         )
 
     # ------------------------------------------------------------ ingest

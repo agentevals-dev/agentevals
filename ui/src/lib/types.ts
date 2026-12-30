@@ -198,6 +198,7 @@ export interface RunResult {
   traceResults: TraceResult[];
   errors: string[];
   performanceMetrics?: RunResultPerformanceMetrics;
+  runId?: string | null;
 }
 
 // Table-specific types
@@ -221,7 +222,8 @@ export interface TraceTableRow {
   conversionWarnings: string[];
   error?: string;
   performanceMetrics?: PerformanceMetrics;
-  annotation?: Annotation;
+  // One per queued session that this result's group holds.
+  annotations?: RunAnnotation[];
 }
 
 // Evaluation API config
@@ -558,16 +560,27 @@ export interface RunAnnotation extends Annotation {
   sessionId: string;
 }
 
+// The queue items whose labels the next evaluation reads and keeps.
+export interface AnnotationSource {
+  queueId: string;
+  itemIds: string[];
+}
+
 export interface AnnotationQueueItem {
   itemId: string;
+  queueId: string;
   sessionId: string;
+  primaryTraceId: string;
   summary: SessionSummary;
   annotation: Annotation | null;
+  createdAt: string;
 }
 
 export interface AnnotationQueue {
   queueId: string;
   name: string;
   sessionIds: string[];
+  // Each item's earliest trace, in sessionIds order. Session ids can be reused, trace ids are not.
+  primaryTraceIds: string[];
   createdAt: string;
 }

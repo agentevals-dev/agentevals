@@ -5,6 +5,7 @@ import { AnnotationTable } from './AnnotationTable';
 import { AnnotationDetailPanel } from './AnnotationDetailPanel';
 import type { Annotation, AnnotationQueue, AnnotationQueueItem } from '../../lib/types';
 import {
+  AnnotationConflictError,
   annotateQueueItem,
   createAnnotationQueue,
   createQueueItemEvalSet,
@@ -20,6 +21,9 @@ const retryButtonStyle = {
   fontSize: '13px', fontWeight: 600, cursor: 'pointer',
 } as const;
 
+// The server accepts at most 1,000 files in one upload, and the golden eval set is one of them.
+const MAX_EVALUATED_SESSIONS = 999;
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : 'Unknown error');
 
 export function AnnotationQueueView() {
@@ -28,7 +32,9 @@ export function AnnotationQueueView() {
   const { refreshAnnotationQueues } = actions;
 
   const [loaded, setLoaded] = useState<{ queueId: string; items: AnnotationQueueItem[]; error?: string } | null>(null);
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  // The item as it was when opened, so its editor and draft outlive a refresh that drops it.
+  const [openedItem, setOpenedItem] = useState<AnnotationQueueItem | null>(null);
+  const writes = useRef(0);
   const [selectedGoldenId, setSelectedGoldenId] = useState<string | null>(null);
   const [isPreparingEvaluation, setIsPreparingEvaluation] = useState(false);
   const [newQueueName, setNewQueueName] = useState('');
@@ -38,9 +44,14 @@ export function AnnotationQueueView() {
     || annotationQueues[0]
     || null;
   const queueId = currentQueue?.queueId;
+  const membership = currentQueue?.sessionIds.join('\n');
   const current = loaded && loaded.queueId === queueId ? loaded : null;
   const items = current?.items ?? [];
-  const selectedItem = items.find(item => item.itemId === selectedItemId) ?? null;
+  const listedItem = items.find(item => item.itemId === openedItem?.itemId) ?? null;
+  const selectedItem = listedItem ?? openedItem;
+  // The draft stays with its own queue, also when that queue was deleted and another one shows.
+  const selectedRemoved = !!openedItem
+    && (openedItem.queueId !== queueId || (!listedItem && !!current && !current.error));
   const goldenItem = items.find(item => item.itemId === selectedGoldenId) ?? null;
 
   const [queuesLoaded, setQueuesLoaded] = useState(false);
@@ -74,46 +85,96 @@ export function AnnotationQueueView() {
   useEffect(() => {
     if (!queueId) return;
     let active = true;
+    const writesBefore = writes.current;
     listQueueItems(queueId)
-      .then((loadedItems) => active && setLoaded({ queueId, items: loadedItems }))
-      .catch((error) => active && setLoaded({ queueId, items: [], error: errorText(error) }));
+      .then((loadedItems) => {
+        if (!active) return;
+        // A save or removal after this request started is newer than its answer: ask again.
+        if (writes.current !== writesBefore) setItemsReload((n) => n + 1);
+        else setLoaded({ queueId, items: loadedItems });
+      })
+      // Keep the items already shown, so an open editor and its draft survive a failed reload.
+      .catch((error) => active && setLoaded((prev) => ({
+        queueId, items: prev?.queueId === queueId ? prev.items : [], error: errorText(error),
+      })));
     return () => { active = false; };
-  }, [queueId, itemsReload]);
+    // A session added elsewhere changes the queue's membership but not its id.
+  }, [queueId, itemsReload, membership]);
 
   const dirtyRef = useRef(false);
   const setDirty = useCallback((dirty: boolean) => { dirtyRef.current = dirty; }, []);
   const confirmDiscard = () => !dirtyRef.current || window.confirm('Discard the unsaved annotation?');
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    actions.setLeaveGuard(() => {
+      if (!confirmDiscard()) return false;
+      dirtyRef.current = false;
+      return true;
+    });
+    return () => {
+      mountedRef.current = false;
+      actions.setLeaveGuard(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const closeItem = () => {
     if (!confirmDiscard()) return;
     dirtyRef.current = false;
-    setSelectedItemId(null);
+    setOpenedItem(null);
+    // A failed save left the list as it was, so the draft stayed open. Show the server's list now.
+    void resync();
   };
 
+  // Bumped when the queue or golden item changes, so a pending preparation for the old one stops.
+  const preparation = useRef(0);
+
   const selectQueue = (id: string | null) => {
+    preparation.current++;
     actions.setCurrentAnnotationQueueId(id);
-    setSelectedItemId(null);
+    setOpenedItem(null);
     setSelectedGoldenId(null);
   };
 
-  const handleSaveAnnotation = async (itemId: string, annotation: Pick<Annotation, 'label' | 'comment'>) => {
-    if (!queueId) return false;
-    let updated: AnnotationQueueItem;
+  // Returns the item the editor now builds on: the saved one, or the newer one after a conflict.
+  const handleSaveAnnotation = async (
+    queueId: string,
+    itemId: string,
+    annotation: Pick<Annotation, 'label' | 'comment'>,
+    replaces: string | null,
+  ): Promise<{ saved: boolean; current?: AnnotationQueueItem }> => {
+    const replaceItem = (updated: AnnotationQueueItem) => {
+      writes.current++;
+      setLoaded(prev => prev?.queueId === queueId
+        ? { ...prev, items: prev.items.map(item => (item.itemId === itemId ? updated : item)) }
+        : prev);
+    };
     try {
-      updated = await annotateQueueItem(queueId, itemId, annotation);
+      const updated = await annotateQueueItem(queueId, itemId, annotation, replaces);
+      replaceItem(updated);
+      return { saved: true, current: updated };
     } catch (error) {
+      if (error instanceof AnnotationConflictError) {
+        // The editor keeps the draft; the next save replaces the newer annotation on purpose.
+        replaceItem(error.item);
+        const newer = error.item.annotation;
+        message.warning(
+          `${error.message} It is now ${newer?.label === 'looks_correct' ? '👍' : '👎'}`
+          + `${newer?.comment ? ` "${newer.comment}"` : ''}. Your draft is kept. Save again to replace it.`,
+          8,
+        );
+        return { saved: false, current: error.item };
+      }
       message.error(`Failed to save the annotation: ${errorText(error)}`);
-      await resync();
-      return false;
+      return { saved: false };
     }
-    setLoaded(prev => prev?.queueId === queueId
-      ? { ...prev, items: prev.items.map(item => (item.itemId === itemId ? updated : item)) }
-      : prev);
-    return true;
   };
 
   const handleRemoveItem = async (itemId: string) => {
     if (!queueId) return;
+    preparation.current++;
     try {
       await deleteQueueItem(queueId, itemId);
     } catch (error) {
@@ -121,6 +182,7 @@ export function AnnotationQueueView() {
       await resync();
       return;
     }
+    writes.current++;
     setLoaded(prev => prev?.queueId === queueId
       ? { ...prev, items: prev.items.filter(item => item.itemId !== itemId) }
       : prev);
@@ -144,7 +206,10 @@ export function AnnotationQueueView() {
     setNewQueueName('');
     setShowNewQueueInput(false);
     await reloadQueues();
-    if (queueIdRef.current === startedOn) selectQueue(queue.queueId);
+    if (mountedRef.current && queueIdRef.current === startedOn && confirmDiscard()) {
+      dirtyRef.current = false;
+      selectQueue(queue.queueId);
+    }
   };
 
   const handleDeleteQueue = async () => {
@@ -157,36 +222,47 @@ export function AnnotationQueueView() {
       await resync();
       return;
     }
-    if (queueIdRef.current === deleting) selectQueue(null);
+    // A cancel keeps the editor open; it then says that its queue is gone.
+    if (mountedRef.current && queueIdRef.current === deleting && confirmDiscard()) {
+      dirtyRef.current = false;
+      selectQueue(null);
+    }
     await reloadQueues();
   };
 
   const completedItems = items.filter(item => (item.summary.totals?.turns ?? 0) > 0);
 
   const handleContinueToEvaluation = async () => {
-    if (!goldenItem || !queueId || !confirmDiscard()) return;
+    if (!goldenItem || !queueId) return;
+    if (completedItems.length > MAX_EVALUATED_SESSIONS) {
+      message.error(
+        `An evaluation can include at most ${MAX_EVALUATED_SESSIONS} sessions. This queue has ${completedItems.length}. `
+        + 'Remove sessions or move some to another queue.',
+      );
+      return;
+    }
+    const attempt = ++preparation.current;
     setIsPreparingEvaluation(true);
 
     try {
       const evalSet = await createQueueItemEvalSet(queueId, goldenItem.itemId, `golden_${goldenItem.sessionId}`);
       const evalSetFile = new File(
-        [JSON.stringify(evalSet, null, 2)], `eval_set_${goldenItem.sessionId}.json`, { type: 'application/json' },
+        [JSON.stringify(evalSet, null, 2)], `eval_set_${goldenItem.itemId}.json`, { type: 'application/json' },
       );
+      // Item ids keep file names short; the saved document carries the session name.
       const traceFiles = await Promise.all(completedItems.map(async (item) => new File(
-        [await getQueueItemTrace(queueId, item.itemId)], `trace_${item.sessionId}.jsonl`, { type: 'application/json' },
+        [await getQueueItemTrace(queueId, item.itemId)], `trace_${item.itemId}.jsonl`, { type: 'application/json' },
       )));
 
-      const pendingAnnotations = new Map<string, Annotation>();
-      for (const item of completedItems) {
-        // Results are keyed by the earliest trace, which the summary lists first.
-        if (item.annotation) pendingAnnotations.set(item.summary.traceIds[0], item.annotation);
-      }
-
-      actions.setPendingAnnotations(pendingAnnotations, queueId);
+      if (!mountedRef.current || attempt !== preparation.current) return;
+      // Ask once, right before anything changes, so a cancel leaves every input as it was.
+      if (!confirmDiscard()) return;
+      dirtyRef.current = false;
       actions.setEvaluationOrigin('annotation-queue');
-      await actions.setTraceFiles(traceFiles);
       actions.setEvalSet(evalSetFile);
+      const loading = actions.setTraceFiles(traceFiles, { queueId, itemIds: completedItems.map((item) => item.itemId) });
       actions.setCurrentView('upload');
+      await loading;
     } catch (error) {
       message.error(`Failed to prepare evaluation: ${errorText(error)}`);
     } finally {
@@ -381,6 +457,24 @@ export function AnnotationQueueView() {
               <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Loading queues...</p>
             )}
           </div>
+        ) : selectedItem ? (
+          <div style={{ height: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            {selectedRemoved && (
+              <p role="alert" style={{ margin: '8px 48px', fontSize: '13px', color: 'var(--status-failure)' }}>
+                This session is no longer in the queue. Someone removed it or deleted the queue. Copy your note before you close it.
+              </p>
+            )}
+            <AnnotationDetailPanel
+              key={selectedItem.itemId}
+              queueId={selectedItem.queueId}
+              item={selectedItem}
+              onSave={(annotation, replaces) => handleSaveAnnotation(
+                selectedItem.queueId, selectedItem.itemId, annotation, replaces,
+              )}
+              onClose={closeItem}
+              onDirtyChange={setDirty}
+            />
+          </div>
         ) : !currentQueue ? (
           <div style={{
             padding: '80px 48px', textAlign: 'center',
@@ -401,17 +495,6 @@ export function AnnotationQueueView() {
             >
               Create a queue
             </button>
-          </div>
-        ) : selectedItem ? (
-          <div style={{ height: '100%', overflow: 'hidden' }}>
-            <AnnotationDetailPanel
-              key={selectedItem.itemId}
-              queueId={currentQueue.queueId}
-              item={selectedItem}
-              onSave={(annotation) => handleSaveAnnotation(selectedItem.itemId, annotation)}
-              onClose={closeItem}
-              onDirtyChange={setDirty}
-            />
           </div>
         ) : (
           <div style={{ padding: '0 48px 24px' }}>
@@ -454,9 +537,12 @@ export function AnnotationQueueView() {
                 <AnnotationTable
                   queueId={currentQueue.queueId}
                   items={items}
-                  onSelectItem={setSelectedItemId}
+                  onSelectItem={(itemId) => setOpenedItem(items.find((item) => item.itemId === itemId) ?? null)}
                   selectedGoldenId={selectedGoldenId}
-                  onSelectGolden={(itemId) => setSelectedGoldenId(selectedGoldenId === itemId ? null : itemId)}
+                  onSelectGolden={(itemId) => {
+                    preparation.current++;
+                    setSelectedGoldenId(selectedGoldenId === itemId ? null : itemId);
+                  }}
                   onRemoveItem={handleRemoveItem}
                 />
               </div>

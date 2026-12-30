@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
+import hashlib
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
@@ -24,6 +26,8 @@ from ..otel.model import Trace
 from ..resolvers import reset_resolved_credentials, resolve_credential_refs, set_resolved_credentials
 from ..run.service import RunIdTaken, RunService
 from ..runner import RunResult, TraceResult, evaluation_groups, run_evaluation_from_traces
+from ..storage.models import RunAnnotation
+from ..storage.repos import AnnotationRepository
 from ..trace_metrics import extract_performance_metrics, extract_trace_metadata
 
 logger = logging.getLogger(__name__)
@@ -57,6 +61,8 @@ class GroupResult:
 @dataclass
 class Done:
     result: RunResult
+    # The queue labels of the scored sessions, when the evaluation read a queue.
+    annotations: list[RunAnnotation] | None = None
 
 
 EvaluationEvent = Progress | Performance | GroupResult | Done
@@ -75,8 +81,8 @@ class Evaluation:
     upload_filenames: list[str] | None = None
     # Stamped on the evaluation result records, and the recorded run's id.
     run_id: str | None = None
-    # The recorded run keeps this queue's annotations of the evaluated sessions.
-    annotation_queue_id: UUID | None = None
+    # Read when the evaluation starts. The recorded run keeps those of the evaluated sessions.
+    annotations: list[RunAnnotation] | None = None
 
 
 def performance_events(traces: list[Trace], group_by: str, eval_set: EvalSet | None) -> list[Performance]:
@@ -156,6 +162,9 @@ async def stream_evaluation(
             if isinstance(item, BaseException):
                 raise item
             if isinstance(item, Done):
+                if evaluation.annotations is not None:
+                    item.annotations = _labels_of_results(evaluation.annotations, item.result)
+                    evaluation = replace(evaluation, annotations=item.annotations)
                 run_id = await persist_evaluation(run_service, evaluation, item.result)
                 if run_id:
                     item.result.run_id = run_id
@@ -185,6 +194,34 @@ async def evaluate(evaluation: Evaluation, *, run_service: RunService | None = N
     raise RuntimeError("evaluation ended without a result")
 
 
+def _labels_of_results(annotations: list[RunAnnotation], result: RunResult) -> list[RunAnnotation]:
+    """The labels of scored sessions, each moved to the result its trace was grouped into."""
+    result_of = {member: t.trace_id for t in result.trace_results for member in (t.trace_ids or [t.trace_id])}
+    return [a.model_copy(update={"trace_id": result_of[a.trace_id]}) for a in annotations if a.trace_id in result_of]
+
+
+async def read_queue_annotations(
+    repo: AnnotationRepository | None, queue_id: UUID, item_ids: list[UUID], upload_digests: set[bytes]
+) -> list[RunAnnotation]:
+    """The labels of the items whose saved trace was uploaded unchanged, as they are now.
+    Empty when they cannot be read, so the evaluation still runs."""
+    if repo is None:
+        return []
+    try:
+        unchanged = []
+        for item_id in dict.fromkeys(item_ids):
+            saved = await repo.get_trace(queue_id, item_id)
+            if (
+                saved is not None
+                and hashlib.sha256(await asyncio.to_thread(gzip.decompress, saved)).digest() in upload_digests
+            ):
+                unchanged.append(item_id)
+        return await repo.list_annotations(queue_id, unchanged)
+    except Exception:
+        logger.exception("Failed to read the annotations of queue %s; the evaluation keeps none", queue_id)
+        return []
+
+
 async def persist_evaluation(
     run_service: RunService | None,
     evaluation: Evaluation,
@@ -202,7 +239,7 @@ async def persist_evaluation(
             trace_format=evaluation.trace_format,
             upload_filenames=evaluation.upload_filenames,
             run_result=result,
-            annotation_queue_id=evaluation.annotation_queue_id,
+            annotations=evaluation.annotations,
         )
         return str(run.run_id)
     except RunIdTaken as exc:

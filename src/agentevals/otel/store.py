@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from .._semconv import SERVICE_INSTANCE_ID
-from .identity import EVAL_SET_ID, METADATA_PREFIX, SESSION_RUN_ID, coerce_key
+from .identity import EVAL_SET_ID, MAX_KEY_LENGTH, METADATA_PREFIX, SESSION_RUN_ID, coerce_key
 from .model import LogRecord, Span
 
 SessionKey = tuple[str, str]
@@ -399,9 +399,9 @@ class TelemetryStore:
         if base not in self.sessions:
             return base
         n = 2
-        while f"{base}-{n}" in self.sessions:
+        while (candidate := _suffixed(base, n)) in self.sessions:
             n += 1
-        return f"{base}-{n}"
+        return candidate
 
     def _new_session(
         self,
@@ -954,3 +954,9 @@ class TelemetryStore:
         session.completed_mono = now
         self.events.append(("started", session.session_id))
         return session
+
+
+def _suffixed(base: str, n: int) -> str:
+    # The id is exported as the session name, which loaders ignore past MAX_KEY_LENGTH.
+    suffix = f"-{n}"
+    return base[: MAX_KEY_LENGTH - len(suffix)] + suffix

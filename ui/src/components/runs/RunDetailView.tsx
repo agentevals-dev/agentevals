@@ -30,10 +30,11 @@ function formatToolCall(tc: ToolCallComparison): string {
   return `${tc.name ?? '?'}(${args})`;
 }
 
-function RunAnnotationBadge({ annotation }: { annotation: RunAnnotation }) {
+function RunAnnotationBadge({ annotation, showSession }: { annotation: RunAnnotation; showSession: boolean }) {
   const correct = annotation.label === 'looks_correct';
   return (
-    <span css={annotationStyle} title={`Annotated ${formatTimestamp(annotation.annotatedAt)}`}>
+    <span css={annotationStyle} title={`${annotation.comment}\nAnnotated ${formatTimestamp(annotation.annotatedAt)}`}>
+      {showSession && <span css={annotationCommentStyle}>{annotation.sessionId}</span>}
       <span aria-label={correct ? 'Looks correct' : "Doesn't look correct"}>{correct ? '👍' : '👎'}</span>
       {annotation.comment && <span css={annotationCommentStyle}>{annotation.comment}</span>}
     </span>
@@ -48,7 +49,7 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showGolden, setShowGolden] = useState(false);
   // null when they could not be loaded; the scores still show.
-  const [annotations, setAnnotations] = useState<Map<string, RunAnnotation> | null>(new Map());
+  const [annotations, setAnnotations] = useState<Map<string, RunAnnotation[]> | null>(new Map());
 
   useEffect(() => {
     let active = true;
@@ -64,7 +65,10 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
         if (!active) return;
         setRun(r);
         setResults(rows);
-        setAnnotations(saved && new Map(saved.map(a => [a.traceId, a])));
+        setAnnotations(saved && saved.reduce(
+          (byTrace, a) => byTrace.set(a.traceId, [...(byTrace.get(a.traceId) ?? []), a]),
+          new Map<string, RunAnnotation[]>(),
+        ));
       } catch (err) {
         if (!active) return;
         setError(
@@ -201,9 +205,9 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
                     {rows[0]?.traceId && rows[0].traceId !== caseName && (
                       <span css={subtleMonoStyle}>trace {rows[0].traceId.slice(0, 12)}</span>
                     )}
-                    {rows[0]?.traceId && annotations?.get(rows[0].traceId) && (
-                      <RunAnnotationBadge annotation={annotations.get(rows[0].traceId)!} />
-                    )}
+                    {rows[0]?.traceId && annotations?.get(rows[0].traceId)?.map((a, _, all) => (
+                      <RunAnnotationBadge key={a.sessionId} annotation={a} showSession={all.length > 1 || a.sessionId !== caseName} />
+                    ))}
                   </div>
                   {rows.map(row => {
                     const meta = RESULT_STATUS[row.status];

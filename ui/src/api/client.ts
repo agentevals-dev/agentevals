@@ -16,9 +16,21 @@ import type {
   Run,
   RunStatus,
   RunAnnotation,
+  AnnotationSource,
   RunResultRow,
 } from '../lib/types';
 import { config } from '../config';
+
+// Someone saved the annotation after the version the writer read. ``item`` holds the newer one.
+export class AnnotationConflictError extends Error {
+  readonly item: AnnotationQueueItem;
+
+  constructor(message: string, item: AnnotationQueueItem) {
+    super(message);
+    this.name = 'AnnotationConflictError';
+    this.item = item;
+  }
+}
 
 export class StorageUnavailableError extends Error {
   constructor() {
@@ -78,9 +90,9 @@ export async function evaluateTracesStreaming(
   evalConfig: EvalConfig,
   onProgress: (message: string) => void,
   onTraceProgress: (traceId: string, status: string, partialResult?: TraceResult) => void,
-  onComplete: (result: RunResult) => void,
+  onComplete: (result: RunResult, annotations: RunAnnotation[] | null) => void,
   onError: (error: Error) => void,
-  annotationQueueId?: string | null,
+  annotationSource?: AnnotationSource | null,
 ): Promise<void> {
   const formData = new FormData();
 
@@ -93,7 +105,10 @@ export async function evaluateTracesStreaming(
   }
 
   formData.append('config', JSON.stringify(evalConfig));
-  if (annotationQueueId) formData.append('annotation_queue_id', annotationQueueId);
+  if (annotationSource) {
+    formData.append('annotation_queue_id', annotationSource.queueId);
+    formData.append('annotation_item_ids', JSON.stringify(annotationSource.itemIds));
+  }
 
   try {
     const response = await fetch(`${API_BASE_URL}/evaluate/stream`, {
@@ -150,7 +165,7 @@ export async function evaluateTracesStreaming(
             onError(new Error(eventData.error));
             return;
           } else if (eventData.done) {
-            onComplete(eventData.result as RunResult);
+            onComplete(eventData.result as RunResult, eventData.annotations ?? null);
             return;
           } else if (eventData.traceProgress) {
             const tp = eventData.traceProgress;
@@ -330,6 +345,9 @@ async function annotationRequest(path: string, method = 'GET', body?: unknown): 
   });
   if (!response.ok) {
     const detail = (await response.json().catch(() => null))?.detail;
+    if (response.status === 409 && detail?.item) {
+      throw new AnnotationConflictError(detail.message, decodeQueueItem(detail.item));
+    }
     const text = typeof detail === 'string'
       ? detail
       : Array.isArray(detail) ? detail.map((d) => d?.msg).filter(Boolean).join('; ') : '';
@@ -360,8 +378,8 @@ export async function deleteAnnotationQueue(queueId: string): Promise<void> {
   await annotationRequest(`/${queueId}`, 'DELETE');
 }
 
-export async function addQueueItem(queueId: string, sessionId: string): Promise<void> {
-  await annotationRequest(`/${queueId}/items`, 'POST', { sessionId });
+export async function addQueueItem(queueId: string, sessionId: string, primaryTraceId: string): Promise<void> {
+  await annotationRequest(`/${queueId}/items`, 'POST', { sessionId, primaryTraceId: primaryTraceId || undefined });
 }
 
 const QUEUE_PAGE_SIZE = 100;
@@ -369,8 +387,12 @@ const QUEUE_PAGE_SIZE = 100;
 export async function listQueueItems(queueId: string): Promise<AnnotationQueueItem[]> {
   const items: AnnotationQueueItem[] = [];
   for (;;) {
+    const last = items.at(-1);
+    const after = last
+      ? `&after_created_at=${encodeURIComponent(last.createdAt)}&after_item_id=${last.itemId}`
+      : '';
     const page = await unwrap<QueueItemJson[]>(
-      await annotationRequest(`/${queueId}/items?limit=${QUEUE_PAGE_SIZE}&offset=${items.length}`),
+      await annotationRequest(`/${queueId}/items?limit=${QUEUE_PAGE_SIZE}${after}`),
     );
     items.push(...page.map(decodeQueueItem));
     if (page.length < QUEUE_PAGE_SIZE) return items;
@@ -385,9 +407,10 @@ export async function annotateQueueItem(
   queueId: string,
   itemId: string,
   annotation: Pick<Annotation, 'label' | 'comment'>,
+  replaces: string | null,
 ): Promise<AnnotationQueueItem> {
   return decodeQueueItem(
-    await unwrap(await annotationRequest(`/${queueId}/items/${itemId}/annotation`, 'PUT', annotation)),
+    await unwrap(await annotationRequest(`/${queueId}/items/${itemId}/annotation`, 'PUT', { ...annotation, replaces })),
   );
 }
 

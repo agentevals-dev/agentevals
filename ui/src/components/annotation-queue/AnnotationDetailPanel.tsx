@@ -6,7 +6,11 @@ import { SavedConversation } from './SavedConversation';
 interface AnnotationDetailPanelProps {
   queueId: string;
   item: AnnotationQueueItem;
-  onSave: (annotation: Pick<Annotation, 'label' | 'comment'>) => Promise<boolean>;
+  // ``replaces`` is the version this editor builds on. ``current`` is the version to build on next.
+  onSave: (
+    annotation: Pick<Annotation, 'label' | 'comment'>,
+    replaces: string | null,
+  ) => Promise<{ saved: boolean; current?: AnnotationQueueItem }>;
   onClose: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }
@@ -16,6 +20,8 @@ export function AnnotationDetailPanel({ queueId, item, onSave, onClose, onDirtyC
   const [comment, setComment] = useState(item.annotation?.comment ?? '');
   const [saved, setSaved] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  // The version this draft builds on. A background refresh of ``item`` must not move it.
+  const [base, setBase] = useState<string | null>(item.annotation?.annotatedAt ?? null);
   const dirty = label !== (item.annotation?.label ?? null) || comment !== (item.annotation?.comment ?? '');
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -29,8 +35,9 @@ export function AnnotationDetailPanel({ queueId, item, onSave, onClose, onDirtyC
   const handleSave = async () => {
     if (!label || isSaving) return;
     setIsSaving(true);
-    const ok = await onSave({ label, comment });
+    const { saved: ok, current } = await onSave({ label, comment }, base);
     setIsSaving(false);
+    if (current) setBase(current.annotation?.annotatedAt ?? null);
     if (!ok) return;
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);

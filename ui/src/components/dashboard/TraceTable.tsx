@@ -3,7 +3,7 @@ import { Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { css } from '@emotion/react';
 import { Clock, User, Cpu, MessageSquare, CheckCircle2, XCircle, Info, Loader2, ChevronRight, ChevronDown } from 'lucide-react';
-import type { TraceTableRow, Annotation, TrajectoryComparison, Part } from '../../lib/types';
+import type { TraceTableRow, RunAnnotation, TrajectoryComparison, Part } from '../../lib/types';
 import { formatTimestamp } from '../../lib/utils';
 import { TrajectoryComparisonDetails } from '../inspector/TrajectoryComparisonDetails';
 
@@ -186,7 +186,7 @@ export const TraceTable: React.FC<TraceTableProps> = ({
 }) => {
   const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
   const [expandedAnnotationKeys, setExpandedAnnotationKeys] = useState<string[]>([]);
-  const hasAnnotations = rows.some(row => row.annotation);
+  const hasAnnotations = rows.some(row => row.annotations?.length);
 
   const columns: ColumnsType<TraceTableRow> = [
     {
@@ -390,16 +390,16 @@ export const TraceTable: React.FC<TraceTableProps> = ({
       key: 'annotation',
       width: 220,
       render: (_: unknown, record: TraceTableRow) => {
-        const annotation: Annotation | undefined = record.annotation;
-        if (!annotation) {
+        const annotations: RunAnnotation[] = record.annotations ?? [];
+        if (annotations.length === 0) {
           return <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>—</span>;
         }
-        const looksCorrect = annotation.label === 'looks_correct';
+        const hasComment = annotations.length > 1 || annotations.some((a) => a.comment);
         const isAnnotationExpanded = expandedAnnotationKeys.includes(record.traceId);
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              {annotation.comment && (
+              {hasComment && (
                 <span
                   onClick={(e) => {
                     e.stopPropagation();
@@ -414,13 +414,18 @@ export const TraceTable: React.FC<TraceTableProps> = ({
                   {isAnnotationExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 </span>
               )}
-              <span style={{ fontSize: '18px', lineHeight: 1 }}>{looksCorrect ? '👍' : '👎'}</span>
+              {annotations.map((a) => (
+                <span key={a.sessionId} title={a.sessionId} style={{ fontSize: '18px', lineHeight: 1 }}>
+                  {a.label === 'looks_correct' ? '👍' : '👎'}
+                </span>
+              ))}
             </div>
-            {isAnnotationExpanded && annotation.comment && (
-              <span style={{ fontSize: 11, color: 'var(--text-tertiary)', paddingLeft: '26px' }}>
-                {annotation.comment}
+            {isAnnotationExpanded && annotations.map((a) => (
+              <span key={a.sessionId} style={{ fontSize: 11, color: 'var(--text-tertiary)', paddingLeft: '26px' }}>
+                {annotations.length > 1 && `${a.sessionId} ${a.label === 'looks_correct' ? '👍' : '👎'} `}
+                {a.comment}
               </span>
-            )}
+            ))}
           </div>
         );
       },

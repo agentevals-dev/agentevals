@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from agentevals.genai.extract import extract_conversation
 from agentevals.genai.messages import text_of
 from agentevals.loader import load_traces
@@ -70,14 +72,24 @@ async def test_every_resource_carries_the_session_name():
         assert names == {session_id}
 
 
-async def test_reruns_with_one_name_export_as_separate_conversations():
+@pytest.mark.parametrize("name", ["demo", "d" * 256])
+async def test_reruns_with_one_name_export_as_separate_conversations(name):
     mgr = LiveManager(completion_grace_seconds=0, idle_timeout_seconds=0)
     for trace in ("run1", "run2"):
-        resource = named("demo", **{"service.instance.id": trace})
+        resource = named(name, **{"service.instance.id": trace})
         await mgr.ingest_spans(decode_json_document(request([chat(trace=trace)], resource), strict=True))
         mgr.tick()
-    assert list(mgr.sessions) == ["demo", "demo-2"]
+    first, second = mgr.sessions
+    assert first == name and second.endswith("-2") and len(second) <= 256
 
     traces = [t for s in mgr.sessions for t in load_traces_from_obj(mgr.session_document(s))]
 
-    assert [key for key, _ in evaluation_groups(traces, "auto")] == ["demo", "demo-2"]
+    assert [key for key, _ in evaluation_groups(traces, "auto")] == [first, second]
+
+
+async def test_export_keeps_logs_of_traces_without_spans():
+    mgr = LiveManager()
+    await mgr.ingest_logs(decode_json_document(log_request([log_record(trace="only-logs")], named("s")), strict=True))
+    document = mgr.session_document("s")
+    records = [r for rl in document["resourceLogs"] for sl in rl["scopeLogs"] for r in sl["logRecords"]]
+    assert len(records) == 1

@@ -14,11 +14,12 @@ from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import Field, StringConstraints
+from fastapi.encoders import jsonable_encoder
+from pydantic import AwareDatetime, Field, StringConstraints
 
 from ..loader.auto import load_traces_from_obj
 from ..storage.models import Annotation, AnnotationLabel, AnnotationQueue, AnnotationQueueItem
-from ..storage.repos import AnnotationRepository, AnnotationStorageFull
+from ..storage.repos import AnnotationConflict, AnnotationRepository, AnnotationStorageFull
 from ..streaming.manager import LiveManager
 from .dependencies import require_trace_manager
 from .models import CamelModel, CreateEvalSetData, StandardResponse
@@ -37,11 +38,15 @@ class CreateQueueRequest(CamelModel):
 
 class AddItemRequest(CamelModel):
     session_id: str
+    # The session the client saw. Session ids are reused after eviction, trace ids are not.
+    primary_trace_id: str | None = None
 
 
 class AnnotateRequest(CamelModel):
     label: AnnotationLabel
     comment: str = Field(default="", max_length=10_000, pattern=_NO_NUL)
+    # The ``annotatedAt`` the writer read, ``None`` for an item without an annotation.
+    replaces: AwareDatetime | None = None
 
 
 class ItemEvalSetRequest(CamelModel):
@@ -54,6 +59,7 @@ class QueueItemData(CamelModel):
     item_id: UUID
     queue_id: UUID
     session_id: str
+    primary_trace_id: str
     summary: dict[str, Any]
     annotation: Annotation | None
     created_at: datetime
@@ -105,6 +111,12 @@ async def add_item(
     if not session.is_complete:
         raise HTTPException(status_code=409, detail="Session is still running")
     capture = await manager.capture(session)
+    if not capture.primary_trace_id:
+        raise HTTPException(status_code=409, detail="Session has no trace yet")
+    if payload.primary_trace_id and payload.primary_trace_id != capture.primary_trace_id:
+        raise HTTPException(
+            status_code=409, detail="The session changed since the page loaded it. Reload and try again."
+        )
     if len(capture.document) > _MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=413, detail=f"Session trace exceeds the {_MAX_UPLOAD_BYTES // 2**20} MB evaluation limit"
@@ -115,6 +127,7 @@ async def add_item(
         item_id=uuid4(),
         queue_id=queue_id,
         session_id=payload.session_id,
+        primary_trace_id=capture.primary_trace_id,
         summary=capture.summary,
     )
     try:
@@ -124,14 +137,16 @@ async def add_item(
     if stored is None:
         raise _not_found("queue", queue_id)
     if stored.item_id != item.item_id:
-        saved = await repo.get_session(queue_id, stored.item_id)
-        if saved is None:
+        saved_view = await repo.get_session(queue_id, stored.item_id)
+        saved_trace = await repo.get_trace(queue_id, stored.item_id)
+        if saved_view is None or saved_trace is None:
             raise _not_found("item", stored.item_id)
-        if await asyncio.to_thread(gzip.decompress, saved) != capture.view:
+        # Late logs can change the trace and leave the rendered view the same.
+        if await asyncio.to_thread(_differs, saved_view, capture.view, saved_trace, capture.document):
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    f"The queue holds a different copy of session {item.session_id!r}. "
+                    f"The queue holds a different copy of session {stored.session_id!r}. "
                     "Remove that item or use another queue."
                 ),
             )
@@ -139,15 +154,24 @@ async def add_item(
     return StandardResponse(data=_item_data(stored))
 
 
+def _differs(saved_view: bytes, view: bytes, saved_trace: bytes, trace: bytes) -> bool:
+    return gzip.decompress(saved_view) != view or gzip.decompress(saved_trace) != trace
+
+
 @annotation_router.get("/{queue_id}/items", response_model=StandardResponse[list[QueueItemData]])
 async def list_items(
     queue_id: UUID,
     limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0, le=2**31),
+    after_created_at: AwareDatetime | None = None,
+    after_item_id: UUID | None = None,
     repo: AnnotationRepository = Depends(_repo),
 ):
-    """Oldest first, with summaries only. The queue's ``sessionIds`` give the total."""
-    items = await repo.list_items(queue_id, limit=limit, offset=offset)
+    """Oldest first, with summaries only. For the next page, pass the last item's ``createdAt`` and
+    ``itemId`` as ``after_created_at`` and ``after_item_id``. Deletes between pages skip nothing."""
+    if (after_created_at is None) != (after_item_id is None):
+        raise HTTPException(status_code=422, detail="Pass both after_created_at and after_item_id, or neither")
+    after = (after_created_at, after_item_id) if after_created_at and after_item_id else None
+    items = await repo.list_items(queue_id, limit=limit, after=after)
     if items is None:
         raise _not_found("queue", queue_id)
     return StandardResponse(data=[_item_data(i) for i in items])
@@ -163,9 +187,15 @@ async def delete_item(queue_id: UUID, item_id: UUID, repo: AnnotationRepository 
 async def annotate_item(
     queue_id: UUID, item_id: UUID, payload: AnnotateRequest, repo: AnnotationRepository = Depends(_repo)
 ):
-    """Set the item's annotation. The last write wins."""
+    """Set the item's annotation. Answers 409 with the newer item when someone saved after ``replaces``."""
     annotation = Annotation(label=payload.label, comment=payload.comment, annotated_at=datetime.now(timezone.utc))
-    item = await repo.annotate(queue_id, item_id, annotation)
+    try:
+        item = await repo.annotate(queue_id, item_id, annotation, payload.replaces)
+    except AnnotationStorageFull as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
+    except AnnotationConflict as exc:
+        detail = {"message": "Someone else saved this annotation since you opened it.", "item": _item_data(exc.item)}
+        raise HTTPException(status_code=409, detail=jsonable_encoder(detail)) from exc
     if item is None:
         raise _not_found("item", item_id)
     return StandardResponse(data=_item_data(item))

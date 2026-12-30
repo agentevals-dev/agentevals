@@ -1,8 +1,8 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { TraceContext } from './TraceContext';
 import type { TraceState } from './TraceContext';
-import type { ViewType, EvalConfig, EvalSet, EvalSetMetadata, EvalCase, Annotation } from '../lib/types';
+import type { ViewType, EvalConfig, EvalSet, EvalSetMetadata, EvalCase, AnnotationSource } from '../lib/types';
 import { isComplete } from '../lib/liveSessions';
 import type { Session } from '../lib/liveSessions';
 import { evaluateTracesStreaming, convertTraces, getConfig, healthCheck, listAnnotationQueues, loadMetrics } from '../api/client';
@@ -37,8 +37,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     streamingSessions: new Map(),
     annotationQueues: [],
     currentAnnotationQueueId: null,
-    pendingAnnotations: new Map(),
-    pendingAnnotationQueueId: null,
+    annotationSource: null,
     builderEvalSet: null,
     builderSelectedTraceIds: [],
   });
@@ -50,15 +49,30 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     healthCheck()
       .then((data) => setState((prev) => ({ ...prev, version: data.version ?? null })))
       .catch(() => {});
-    listAnnotationQueues()
-      .then((annotationQueues) => setState((prev) => ({ ...prev, annotationQueues })))
-      .catch(() => {});
+    loadQueues().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const leaveGuard = useRef<(() => boolean) | null>(null);
+  // Queue lists load from several places; only the newest request may set the state.
+  const queueRequest = useRef(0);
+  const conversionRequest = useRef(0);
+  const loadQueues = async () => {
+    const request = ++queueRequest.current;
+    const annotationQueues = await listAnnotationQueues();
+    if (request === queueRequest.current) setState((prev) => ({ ...prev, annotationQueues }));
+  };
   const actions = useMemo(
     () => ({
-      setTraceFiles: async (files: File[]) => {
-        setState((prev) => ({ ...prev, traceFiles: files, isLoadingMetadata: true }));
+      setTraceFiles: async (files: File[], source?: AnnotationSource) => {
+        // Only the newest file set may write its metadata; an older conversion can finish last.
+        const request = ++conversionRequest.current;
+        setState((prev) => ({
+          ...prev,
+          traceFiles: files,
+          isLoadingMetadata: true,
+          annotationSource: source ?? null,
+        }));
 
         try {
           const response = await convertTraces(files, 'auto');
@@ -75,9 +89,11 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
               invocations: entry.invocations,
             });
           }
+          if (request !== conversionRequest.current) return;
           setState((prev) => ({ ...prev, traceMetadata: metadataMap, isLoadingMetadata: false }));
         } catch (error) {
           console.error('Failed to convert traces:', error);
+          if (request !== conversionRequest.current) return;
           setState((prev) => ({
             ...prev,
             isLoadingMetadata: false,
@@ -107,6 +123,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
         setState((prev) => ({ ...prev, trajectoryMatchType: matchType })),
 
       runEvaluation: async () => {
+        const source = state.annotationSource;
         const initialRows = new Map();
         const metadataArray = Array.from(state.traceMetadata.values());
 
@@ -213,7 +230,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                 };
               });
             },
-            (result) => {
+            (result, annotations) => {
               setState((prev) => {
                 const rawTraceResults = Array.isArray(result?.traceResults)
                   ? result.traceResults
@@ -233,19 +250,16 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                   };
                 }
 
+                const errors = Array.isArray(result?.errors) ? result.errors : [];
                 const resultsWithSessionId = rawTraceResults.map(tr => ({
                   ...tr,
                   sessionId: prev.traceMetadata.get(tr.traceId)?.sessionId,
                 }));
 
+                // The server read these labels when the evaluation started; the run keeps the same ones.
                 const mergedRows = new Map(prev.tableRows);
-                if (prev.pendingAnnotations.size > 0) {
-                  for (const [traceId, row] of mergedRows) {
-                    const annotation = prev.pendingAnnotations.get(traceId);
-                    if (annotation) {
-                      mergedRows.set(traceId, { ...row, annotation });
-                    }
-                  }
+                for (const [traceId, row] of mergedRows) {
+                  mergedRows.set(traceId, { ...row, annotations: (annotations ?? []).filter((a) => a.traceId === traceId) });
                 }
 
                 return {
@@ -253,10 +267,8 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                   isEvaluating: false,
                   progressMessage: '',
                   results: resultsWithSessionId,
-                  errors: Array.isArray(result?.errors) ? result.errors : [],
+                  errors,
                   tableRows: mergedRows,
-                  pendingAnnotations: new Map(),
-                  pendingAnnotationQueueId: null,
                 };
               });
             },
@@ -266,10 +278,9 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                 isEvaluating: false,
                 progressMessage: '',
                 errors: [error.message],
-                pendingAnnotationQueueId: null,
               }));
             },
-            state.pendingAnnotationQueueId,
+            source,
           );
         } catch (error) {
           setState((prev) => ({
@@ -277,13 +288,18 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
             isEvaluating: false,
             progressMessage: '',
             errors: [error instanceof Error ? error.message : 'Unknown error occurred'],
-            pendingAnnotationQueueId: null,
           }));
         }
       },
 
-      setCurrentView: (view: ViewType) =>
-        setState((prev) => ({ ...prev, currentView: view })),
+      setCurrentView: (view: ViewType) => {
+        if (leaveGuard.current && !leaveGuard.current()) return;
+        setState((prev) => ({ ...prev, currentView: view }));
+      },
+
+      setLeaveGuard: (guard: (() => boolean) | null) => {
+        leaveGuard.current = guard;
+      },
 
       setEvaluationOrigin: (view: ViewType | null) =>
         setState((prev) => ({ ...prev, evaluationOrigin: view })),
@@ -321,16 +337,11 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           currentView: 'upload',
         })),
 
-      refreshAnnotationQueues: async () => {
-        const annotationQueues = await listAnnotationQueues();
-        setState((prev) => ({ ...prev, annotationQueues }));
-      },
+      refreshAnnotationQueues: loadQueues,
 
       setCurrentAnnotationQueueId: (id: string | null) =>
         setState((prev) => ({ ...prev, currentAnnotationQueueId: id })),
 
-      setPendingAnnotations: (annotations: Map<string, Annotation>, queueId: string) =>
-        setState((prev) => ({ ...prev, pendingAnnotations: annotations, pendingAnnotationQueueId: queueId })),
 
       // Builder actions
       setBuilderEvalSet: (evalSet: EvalSet | null) =>
@@ -379,7 +390,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           };
         }),
     }),
-    [state.traceFiles, state.traceMetadata, state.evalSetFile, state.selectedEvaluatorNames, state.judgeModel, state.threshold, state.trajectoryMatchType, state.pendingAnnotationQueueId]
+    [state.traceFiles, state.traceMetadata, state.evalSetFile, state.selectedEvaluatorNames, state.judgeModel, state.threshold, state.trajectoryMatchType, state.annotationSource]
   );
 
   return (

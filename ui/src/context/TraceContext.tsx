@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { TraceResult, ViewType, EvalSet, EvalSetMetadata, EvalCase, TraceTableRow, AnnotationQueue, Annotation } from '../lib/types';
+import type { TraceResult, ViewType, EvalSet, EvalSetMetadata, EvalCase, TraceTableRow, AnnotationQueue, AnnotationSource } from '../lib/types';
 import type { Session } from '../lib/liveSessions';
 import type { TraceMetadata } from '../lib/trace-metadata';
 
@@ -44,9 +44,7 @@ export interface TraceState {
   // Annotation queue state
   annotationQueues: AnnotationQueue[];
   currentAnnotationQueueId: string | null;
-  pendingAnnotations: Map<string, Annotation>;
-  // The run recorded for the next evaluation keeps this queue's annotations.
-  pendingAnnotationQueueId: string | null;
+  annotationSource: AnnotationSource | null;
 
   // Builder state
   builderEvalSet: EvalSet | null;
@@ -56,7 +54,8 @@ export interface TraceState {
 export interface TraceContextType {
   state: TraceState;
   actions: {
-    setTraceFiles: (files: File[]) => Promise<void>;
+    // The source links the files to queue labels. Any other file change drops the link.
+    setTraceFiles: (files: File[], source?: AnnotationSource) => Promise<void>;
     setEvalSet: (file: File | null) => void;
     toggleEvaluatorName: (evaluatorName: string) => void;
     setJudgeModel: (model: string) => void;
@@ -64,6 +63,8 @@ export interface TraceContextType {
     setTrajectoryMatchType: (matchType: string) => void;
     runEvaluation: () => Promise<void>;
     setCurrentView: (view: ViewType) => void;
+    // Asked before every page change. Return false to stay.
+    setLeaveGuard: (guard: (() => boolean) | null) => void;
     setEvaluationOrigin: (view: ViewType | null) => void;
     setStreamingSessions: (updater: (prev: Map<string, Session>) => Map<string, Session>) => void;
     removeSession: (sessionId: string) => void;
@@ -75,7 +76,6 @@ export interface TraceContextType {
     // Annotation queue actions
     refreshAnnotationQueues: () => Promise<void>;
     setCurrentAnnotationQueueId: (id: string | null) => void;
-    setPendingAnnotations: (annotations: Map<string, Annotation>, queueId: string) => void;
 
     // Builder actions
     setBuilderEvalSet: (evalSet: EvalSet | null) => void;

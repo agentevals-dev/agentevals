@@ -105,7 +105,7 @@ class RunService:
         upload_filenames: list[str] | None,
         run_result: RunResult,
         run_id: UUID | None = None,
-        annotation_queue_id: UUID | None = None,
+        annotations: list[RunAnnotation] | None = None,
     ) -> Run:
         """Persist a synchronously-completed ``/api/evaluate`` call as a Run
         row plus Result rows, under ``run_id`` when given.
@@ -150,10 +150,9 @@ class RunService:
 
         results = build_results(run_id, params, run_result)
         await self._results.upsert_many(run_id, results)
-        if annotation_queue_id and self._annotations:
-            trace_ids = sorted({r.trace_id for r in results if r.trace_id})
+        if annotations and self._annotations:
             try:
-                await self._annotations.copy_to_run(run_id, annotation_queue_id, trace_ids)
+                await self._annotations.add_run_annotations(run_id, annotations)
             except Exception:
                 logger.exception("Failed to copy annotations to run %s; the run is still recorded", run_id)
 
