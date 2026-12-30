@@ -149,7 +149,14 @@ class TraceConversionMetadata(CamelModel):
     session_name: str | None = None
 
 
+class SpanEditMapping(CamelModel):
+    invocation_id: str
+    user_input_span_id: str | None
+    final_response_span_id: str | None
+
+
 class TraceConversionEntry(CamelModel):
+    edit_mappings: list[SpanEditMapping] = Field(default_factory=list)
     trace_id: str
     trace_ids: list[str] = Field(default_factory=list)
     invocations: list[dict[str, Any]]

@@ -40,6 +40,7 @@ from agentevals.run.service import RunService
 from agentevals.runner import MetricResult, RunResult, TraceResult
 from agentevals.storage.repos.memory import MemoryRepos
 from agentevals.streaming.exports import EXPORT_DIR
+from otel.builders import assistant, chat, request, sid, span, user
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1845,6 +1846,74 @@ class TestConvertAutoDetect:
         assert len(traces) == 1
         assert traces[0]["traceId"] == "dd547580319ab0312cee07f1def50dad"
         assert len(traces[0]["invocations"]) == 1
+
+    def _edit_mapping(self, content, filename="trace.json", group_by="trace"):
+        body = _assert_envelope(
+            self.client.post("/api/convert", files={"trace_files": (filename, content)}, data={"group_by": group_by})
+        )
+        [entry] = body["data"]["traces"]
+        [mapping] = entry["editMappings"]
+        [invocation] = entry["invocations"]
+        assert mapping["invocationId"] == invocation["invocationId"]
+        return mapping
+
+    @pytest.mark.parametrize("format_name", ["otlp", "jsonl", "array"])
+    def test_wrapper_edit_targets(self, format_name):
+        spans = [
+            span(span_id="root", attrs={"gen_ai.operation.name": "invoke_agent"}),
+            chat(span_id="outer", parent="root", outputs=[]),
+            chat(span_id="inner", parent="outer", inputs=[]),
+        ]
+        if format_name == "jsonl":
+            content = "\n".join(json.dumps(request([item])) for item in spans)
+        else:
+            content = json.dumps(request(spans) if format_name == "otlp" else spans)
+        assert self._edit_mapping(content, "trace.jsonl" if format_name == "jsonl" else "trace.json") == {
+            "invocationId": sid("root"),
+            "userInputSpanId": sid("outer"),
+            "finalResponseSpanId": sid("inner"),
+        }
+
+    def test_latest_ending_response_is_edited(self):
+        spans = [
+            span(span_id="root", attrs={"gen_ai.operation.name": "invoke_agent"}, end=5000),
+            chat(span_id="slow", parent="root", start=1100, end=4000),
+            chat(span_id="fast", parent="root", start=1200, end=3000),
+        ]
+        mapping = self._edit_mapping(json.dumps(request(spans)))
+        assert mapping["finalResponseSpanId"] == sid("slow")
+
+    def test_resumed_edit_targets(self):
+        attrs = {"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "bot", "gen_ai.conversation.id": "c"}
+        spans = [
+            span("a", "first", attrs={**attrs, "gen_ai.input.messages": [user("hello")]}),
+            span(
+                "b",
+                "second",
+                start=3000,
+                end=4000,
+                links=[("a", "first")],
+                attrs={**attrs, "gen_ai.output.messages": [assistant("hi")]},
+            ),
+        ]
+        assert self._edit_mapping(json.dumps(request(spans)), group_by="conversation") == {
+            "invocationId": sid("first"),
+            "userInputSpanId": sid("first"),
+            "finalResponseSpanId": sid("second"),
+        }
+
+    def test_jaeger_edit_targets(self):
+        payload = json.loads(_make_trace_json())
+        payload["data"][0]["spans"][0]["tags"] = [
+            {"key": "gen_ai.operation.name", "type": "string", "value": "invoke_agent"},
+            {"key": "gen_ai.input.messages", "type": "string", "value": json.dumps([user("hello")])},
+            {"key": "gen_ai.output.messages", "type": "string", "value": json.dumps([assistant("hi")])},
+        ]
+        assert self._edit_mapping(json.dumps(payload)) == {
+            "invocationId": "span1",
+            "userInputSpanId": "span1",
+            "finalResponseSpanId": "span1",
+        }
 
     def test_convert_otlp_scope_schema_url_propagates_schema_version(self):
         payload = _make_otlp_json_payload()

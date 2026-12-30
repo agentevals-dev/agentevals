@@ -307,6 +307,15 @@ def _logical_call(analysis: TraceAnalysis, chain_ids: list[str]) -> LlmCall:
             else None
         ),
     )
+
+    def messages_with_source(key: str) -> tuple[list[Message], str | None]:
+        for view in chain:
+            if messages := view.messages(key):
+                return messages, view.span.ref.span_id
+        return [], None
+
+    inputs, input_id = messages_with_source(sc.GEN_AI_INPUT_MESSAGES)
+    outputs, output_id = messages_with_source(sc.GEN_AI_OUTPUT_MESSAGES)
     return LlmCall(
         ref=leaf.span.ref,
         wrapper_ref=chain[-1].span.ref if len(chain) > 1 else None,
@@ -319,8 +328,10 @@ def _logical_call(analysis: TraceAnalysis, chain_ids: list[str]) -> LlmCall:
         usage=_first(chain, _usage),
         finish_reasons=[str(r) for r in finish or []],
         system_instructions=_first(chain, lambda v: v.messages(sc.GEN_AI_SYSTEM_INSTRUCTIONS)) or [],
-        input_messages=_first(chain, lambda v: v.messages(sc.GEN_AI_INPUT_MESSAGES)) or [],
-        output_messages=_first(chain, lambda v: v.messages(sc.GEN_AI_OUTPUT_MESSAGES)) or [],
+        input_messages=inputs,
+        input_span_id=input_id,
+        output_messages=outputs,
+        output_span_id=output_id,
         tool_definitions=_first(chain, lambda v: v.messages(sc.GEN_AI_TOOL_DEFINITIONS)) or [],
         status=status,
         error_type=error_type,
@@ -602,21 +613,25 @@ def _turn(analysis: TraceAnalysis, anchor: str) -> Turn:
 
     anchor_input = anchor_view.messages(sc.GEN_AI_INPUT_MESSAGES)
     if anchor_input:
+        user_input_span_id = anchor
         user_input = user_turn_messages(anchor_input) or anchor_input
     else:
         first = next((c for c in calls if c.input_messages), None)
         user_input = user_turn_messages(first.input_messages) if first else []
+        user_input_span_id = first.input_span_id if first and user_input else None
 
     own = [c for c in calls if not c.delegated] or calls
     speaking = [c for c in own if has_text(c.output_messages)]
     anchor_output = anchor_view.messages(sc.GEN_AI_OUTPUT_MESSAGES)
     final_call = max(speaking, key=lambda c: (c.end_ns, c.start_ns)) if speaking else None
     if anchor_output:
+        final_response_span_id = anchor
         final_output: list[Message] = anchor_output
         intermediate = [m for c in speaking for m in c.output_messages if has_text([m])]
         if intermediate and text_of(intermediate[-1:]) == text_of(anchor_output):
             intermediate = intermediate[:-1]
     else:
+        final_response_span_id = final_call.output_span_id if final_call else None
         final_output = final_call.output_messages if final_call else []
         intermediate = [m for c in speaking if c is not final_call for m in c.output_messages if has_text([m])]
 
@@ -663,6 +678,8 @@ def _turn(analysis: TraceAnalysis, anchor: str) -> Turn:
         agent_name=attr_str(anchor_view.attrs, sc.GEN_AI_AGENT_NAME)
         or next((c.agent_name for c in calls if c.agent_name), None),
         agents=sorted(agents),
+        user_input_span_id=user_input_span_id,
+        final_response_span_id=final_response_span_id,
         user_input=user_input,
         final_output=final_output,
         intermediate_outputs=intermediate,
@@ -783,6 +800,10 @@ def _merge(previous: Turn, turn: Turn) -> Turn:
             "agent_name": previous.agent_name or turn.agent_name,
             "agents": sorted({*previous.agents, *turn.agents}),
             "user_input": previous.user_input or turn.user_input,
+            "user_input_span_id": previous.user_input_span_id if previous.user_input else turn.user_input_span_id,
+            "final_response_span_id": turn.final_response_span_id
+            if turn.final_output
+            else previous.final_response_span_id,
             "final_output": final_output,
             "intermediate_outputs": intermediate,
             "llm_calls": calls,

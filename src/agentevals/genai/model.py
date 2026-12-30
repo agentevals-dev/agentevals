@@ -67,7 +67,9 @@ class LlmCall(BaseModel):
     usage: Usage | None = None
     finish_reasons: list[str] = Field(default_factory=list)
     system_instructions: list[dict[str, Any]] = Field(default_factory=list)
+    input_span_id: str | None = Field(default=None, exclude=True)
     input_messages: list[dict[str, Any]] = Field(default_factory=list)
+    output_span_id: str | None = Field(default=None, exclude=True)
     output_messages: list[dict[str, Any]] = Field(default_factory=list)
     tool_definitions: list[dict[str, Any]] = Field(default_factory=list)
     status: Status = "unset"
@@ -122,7 +124,9 @@ class Turn(BaseModel):
     label: str | None = None
     agent_name: str | None = None
     agents: list[str] = Field(default_factory=list)
+    user_input_span_id: str | None = Field(default=None, exclude=True)
     user_input: list[dict[str, Any]] = Field(default_factory=list)
+    final_response_span_id: str | None = Field(default=None, exclude=True)
     final_output: list[dict[str, Any]] = Field(default_factory=list)
     intermediate_outputs: list[dict[str, Any]] = Field(default_factory=list)
     llm_calls: list[LlmCall] = Field(default_factory=list)

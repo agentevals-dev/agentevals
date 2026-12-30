@@ -7,30 +7,6 @@ export interface StandardResponse<T> {
   error: string | null;
 }
 
-// Core trace data structures
-export interface Log {
-  timestamp: number;
-  fields: JsonObject;
-}
-
-export interface Span {
-  traceId: string;
-  spanId: string;
-  parentSpanId: string | null;
-  operationName: string;
-  startTime: number; // microseconds
-  duration: number; // microseconds
-  tags: JsonObject;
-  logs: Log[];
-  children: Span[];
-}
-
-export interface Trace {
-  traceId: string;
-  rootSpans: Span[];
-  allSpans: Span[];
-}
-
 // ADK Invocation structures
 export interface Content {
   role: string;
@@ -91,6 +67,7 @@ export interface TraceConversionMetadata {
 }
 
 export interface TraceConversionEntry {
+  editMappings: SpanEditMapping[];
   traceId: string;
   /** Every trace this entry covers; more than one when traces are grouped into a conversation. */
   traceIds?: string[];
@@ -540,8 +517,8 @@ export interface ParsedTraceFile {
 export interface SpanEditMapping {
   /** The turn's anchor span id. */
   invocationId: string;
-  userInputSpanId: string;
-  finalResponseSpanId: string;
+  userInputSpanId: string | null;
+  finalResponseSpanId: string | null;
 }
 
 // Annotation queue types
