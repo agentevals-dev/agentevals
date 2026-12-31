@@ -7,6 +7,7 @@ import type { JsonObject, Message } from "@bufbuild/protobuf";
 import type { OtlpTelemetry, PageRequest, PageResponse, TraceDocument, TraceFormat } from "./common_pb";
 import type { EvalParams, InvocationResult } from "./evaluation_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import type { RunAnnotation } from "./annotations_pb";
 
 /**
  * Describes the file agentevals/api/v1alpha1/runs.proto.
@@ -589,6 +590,48 @@ export declare type WatchRunResponse = Message<"agentevals.api.v1alpha1.WatchRun
 export declare const WatchRunResponseSchema: GenMessage<WatchRunResponse>;
 
 /**
+ * @generated from message agentevals.api.v1alpha1.ListRunAnnotationsRequest
+ */
+export declare type ListRunAnnotationsRequest = Message<"agentevals.api.v1alpha1.ListRunAnnotationsRequest"> & {
+  /**
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+
+  /**
+   * @generated from field: agentevals.api.v1alpha1.PageRequest page = 2;
+   */
+  page?: PageRequest | undefined;
+};
+
+/**
+ * Describes the message agentevals.api.v1alpha1.ListRunAnnotationsRequest.
+ * Use `create(ListRunAnnotationsRequestSchema)` to create a new message.
+ */
+export declare const ListRunAnnotationsRequestSchema: GenMessage<ListRunAnnotationsRequest>;
+
+/**
+ * @generated from message agentevals.api.v1alpha1.ListRunAnnotationsResponse
+ */
+export declare type ListRunAnnotationsResponse = Message<"agentevals.api.v1alpha1.ListRunAnnotationsResponse"> & {
+  /**
+   * @generated from field: repeated agentevals.api.v1alpha1.RunAnnotation annotations = 1;
+   */
+  annotations: RunAnnotation[];
+
+  /**
+   * @generated from field: agentevals.api.v1alpha1.PageResponse page = 2;
+   */
+  page?: PageResponse | undefined;
+};
+
+/**
+ * Describes the message agentevals.api.v1alpha1.ListRunAnnotationsResponse.
+ * Use `create(ListRunAnnotationsResponseSchema)` to create a new message.
+ */
+export declare const ListRunAnnotationsResponseSchema: GenMessage<ListRunAnnotationsResponse>;
+
+/**
  * @generated from enum agentevals.api.v1alpha1.RunStatus
  */
 export enum RunStatus {
@@ -780,6 +823,16 @@ export declare const RunService: GenService<{
     methodKind: "server_streaming";
     input: typeof WatchRunRequestSchema;
     output: typeof WatchRunResponseSchema;
+  },
+  /**
+   * The annotations the run was scored with, kept after their queue changes or is deleted.
+   *
+   * @generated from rpc agentevals.api.v1alpha1.RunService.ListRunAnnotations
+   */
+  listRunAnnotations: {
+    methodKind: "unary";
+    input: typeof ListRunAnnotationsRequestSchema;
+    output: typeof ListRunAnnotationsResponseSchema;
   },
 }>;
 

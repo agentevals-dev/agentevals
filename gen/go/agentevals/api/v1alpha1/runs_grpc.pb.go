@@ -19,12 +19,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	RunService_SubmitRun_FullMethodName      = "/agentevals.api.v1alpha1.RunService/SubmitRun"
-	RunService_GetRun_FullMethodName         = "/agentevals.api.v1alpha1.RunService/GetRun"
-	RunService_ListRuns_FullMethodName       = "/agentevals.api.v1alpha1.RunService/ListRuns"
-	RunService_CancelRun_FullMethodName      = "/agentevals.api.v1alpha1.RunService/CancelRun"
-	RunService_ListRunResults_FullMethodName = "/agentevals.api.v1alpha1.RunService/ListRunResults"
-	RunService_WatchRun_FullMethodName       = "/agentevals.api.v1alpha1.RunService/WatchRun"
+	RunService_SubmitRun_FullMethodName          = "/agentevals.api.v1alpha1.RunService/SubmitRun"
+	RunService_GetRun_FullMethodName             = "/agentevals.api.v1alpha1.RunService/GetRun"
+	RunService_ListRuns_FullMethodName           = "/agentevals.api.v1alpha1.RunService/ListRuns"
+	RunService_CancelRun_FullMethodName          = "/agentevals.api.v1alpha1.RunService/CancelRun"
+	RunService_ListRunResults_FullMethodName     = "/agentevals.api.v1alpha1.RunService/ListRunResults"
+	RunService_WatchRun_FullMethodName           = "/agentevals.api.v1alpha1.RunService/WatchRun"
+	RunService_ListRunAnnotations_FullMethodName = "/agentevals.api.v1alpha1.RunService/ListRunAnnotations"
 )
 
 // RunServiceClient is the client API for RunService service.
@@ -45,6 +46,8 @@ type RunServiceClient interface {
 	ListRunResults(ctx context.Context, in *ListRunResultsRequest, opts ...grpc.CallOption) (*ListRunResultsResponse, error)
 	// The run and its results, then each change, until the run reaches a terminal status.
 	WatchRun(ctx context.Context, in *WatchRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunResponse], error)
+	// The annotations the run was scored with, kept after their queue changes or is deleted.
+	ListRunAnnotations(ctx context.Context, in *ListRunAnnotationsRequest, opts ...grpc.CallOption) (*ListRunAnnotationsResponse, error)
 }
 
 type runServiceClient struct {
@@ -124,6 +127,16 @@ func (c *runServiceClient) WatchRun(ctx context.Context, in *WatchRunRequest, op
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type RunService_WatchRunClient = grpc.ServerStreamingClient[WatchRunResponse]
 
+func (c *runServiceClient) ListRunAnnotations(ctx context.Context, in *ListRunAnnotationsRequest, opts ...grpc.CallOption) (*ListRunAnnotationsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRunAnnotationsResponse)
+	err := c.cc.Invoke(ctx, RunService_ListRunAnnotations_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RunServiceServer is the server API for RunService service.
 // All implementations must embed UnimplementedRunServiceServer
 // for forward compatibility.
@@ -142,6 +155,8 @@ type RunServiceServer interface {
 	ListRunResults(context.Context, *ListRunResultsRequest) (*ListRunResultsResponse, error)
 	// The run and its results, then each change, until the run reaches a terminal status.
 	WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[WatchRunResponse]) error
+	// The annotations the run was scored with, kept after their queue changes or is deleted.
+	ListRunAnnotations(context.Context, *ListRunAnnotationsRequest) (*ListRunAnnotationsResponse, error)
 	mustEmbedUnimplementedRunServiceServer()
 }
 
@@ -169,6 +184,9 @@ func (UnimplementedRunServiceServer) ListRunResults(context.Context, *ListRunRes
 }
 func (UnimplementedRunServiceServer) WatchRun(*WatchRunRequest, grpc.ServerStreamingServer[WatchRunResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchRun not implemented")
+}
+func (UnimplementedRunServiceServer) ListRunAnnotations(context.Context, *ListRunAnnotationsRequest) (*ListRunAnnotationsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRunAnnotations not implemented")
 }
 func (UnimplementedRunServiceServer) mustEmbedUnimplementedRunServiceServer() {}
 func (UnimplementedRunServiceServer) testEmbeddedByValue()                    {}
@@ -292,6 +310,24 @@ func _RunService_WatchRun_Handler(srv interface{}, stream grpc.ServerStream) err
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type RunService_WatchRunServer = grpc.ServerStreamingServer[WatchRunResponse]
 
+func _RunService_ListRunAnnotations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRunAnnotationsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RunServiceServer).ListRunAnnotations(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RunService_ListRunAnnotations_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RunServiceServer).ListRunAnnotations(ctx, req.(*ListRunAnnotationsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RunService_ServiceDesc is the grpc.ServiceDesc for RunService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -318,6 +354,10 @@ var RunService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRunResults",
 			Handler:    _RunService_ListRunResults_Handler,
+		},
+		{
+			MethodName: "ListRunAnnotations",
+			Handler:    _RunService_ListRunAnnotations_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -23,7 +23,7 @@ from ..storage.repos import AnnotationConflict, AnnotationRepository, Annotation
 from ..streaming.manager import LiveManager
 from .dependencies import require_trace_manager
 from .models import CamelModel, CreateEvalSetData, StandardResponse
-from .routes import _MAX_UPLOAD_BYTES
+from .queue_items import ItemRefused, Refusal, add_session
 from .streaming_routes import eval_set_data
 
 annotation_router = APIRouter(prefix="/annotation-queues", tags=["annotations"])
@@ -105,57 +105,27 @@ async def add_item(
     manager: LiveManager = Depends(require_trace_manager),
 ):
     """Copy a complete live session into the queue. Adding the same copy again returns the item with 200."""
-    session = manager.sessions.get(payload.session_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Session not found")
-    if not session.is_complete:
-        raise HTTPException(status_code=409, detail="Session is still running")
-    capture = await manager.capture(session)
-    if not capture.primary_trace_id:
-        raise HTTPException(status_code=409, detail="Session has no trace yet")
-    if payload.primary_trace_id and payload.primary_trace_id != capture.primary_trace_id:
-        raise HTTPException(
-            status_code=409, detail="The session changed since the page loaded it. Reload and try again."
-        )
-    if len(capture.document) > _MAX_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=413, detail=f"Session trace exceeds the {_MAX_UPLOAD_BYTES // 2**20} MB evaluation limit"
-        )
-    session_gzip = await asyncio.to_thread(gzip.compress, capture.view)
-    trace_gzip = await asyncio.to_thread(gzip.compress, capture.document)
-    item = AnnotationQueueItem(
-        item_id=uuid4(),
-        queue_id=queue_id,
-        session_id=payload.session_id,
-        primary_trace_id=capture.primary_trace_id,
-        summary=capture.summary,
-    )
     try:
-        stored = await repo.add_item(item, session_gzip, trace_gzip)
+        item, created = await add_session(repo, manager, queue_id, payload.session_id, payload.primary_trace_id)
     except AnnotationStorageFull as exc:
         raise HTTPException(status_code=507, detail=str(exc)) from exc
-    if stored is None:
-        raise _not_found("queue", queue_id)
-    if stored.item_id != item.item_id:
-        saved_view = await repo.get_session(queue_id, stored.item_id)
-        saved_trace = await repo.get_trace(queue_id, stored.item_id)
-        if saved_view is None or saved_trace is None:
-            raise _not_found("item", stored.item_id)
-        # Late logs can change the trace and leave the rendered view the same.
-        if await asyncio.to_thread(_differs, saved_view, capture.view, saved_trace, capture.document):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"The queue holds a different copy of session {stored.session_id!r}. "
-                    "Remove that item or use another queue."
-                ),
-            )
+    except ItemRefused as exc:
+        raise HTTPException(status_code=_REFUSAL_STATUS[exc.reason], detail=exc.message) from exc
+    if not created:
         response.status_code = 200
-    return StandardResponse(data=_item_data(stored))
+    return StandardResponse(data=_item_data(item))
 
 
-def _differs(saved_view: bytes, view: bytes, saved_trace: bytes, trace: bytes) -> bool:
-    return gzip.decompress(saved_view) != view or gzip.decompress(saved_trace) != trace
+_REFUSAL_STATUS = {
+    Refusal.SESSION_NOT_FOUND: 404,
+    Refusal.SESSION_RUNNING: 409,
+    Refusal.SESSION_HAS_NO_TRACE: 409,
+    Refusal.SESSION_CHANGED: 409,
+    Refusal.SESSION_TOO_LARGE: 413,
+    Refusal.QUEUE_NOT_FOUND: 404,
+    Refusal.ITEM_NOT_FOUND: 404,
+    Refusal.DIFFERENT_COPY: 409,
+}
 
 
 @annotation_router.get("/{queue_id}/items", response_model=StandardResponse[list[QueueItemData]])

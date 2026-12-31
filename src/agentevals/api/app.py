@@ -145,7 +145,12 @@ def _build_lifespan():
             from .rpc.server import start_api_server
             from .rpc.services import ApiContext
 
-            context = ApiContext(manager=mgr, run_service=getattr(app.state, "run_service", None), ports=api_grpc.ports)
+            context = ApiContext(
+                manager=mgr,
+                run_service=getattr(app.state, "run_service", None),
+                ports=api_grpc.ports,
+                annotations=getattr(app.state, "annotations", None),
+            )
             api_server = await start_api_server(context, api_grpc.host, api_grpc.port, api_grpc.auth)
 
         yield

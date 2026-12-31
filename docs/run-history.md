@@ -117,7 +117,7 @@ When you score other agents against a golden session, the golden defines the eva
 
 ## API
 
-The gRPC `RunService` on port 8002 offers the same operations plus `WatchRun`, see [gRPC API](grpc-api.md). The REST endpoints below are served on port 8001.
+The gRPC `RunService` on port 8002 offers the same operations plus `WatchRun`, see [gRPC API](grpc-api.md). The gRPC `AnnotationService` manages annotation queues. The REST endpoints below are served on port 8001.
 
 All REST endpoints return `503` (with a hint pointing at `AGENTEVALS_STORAGE_BACKEND=postgres`) when durable storage is not configured.
 

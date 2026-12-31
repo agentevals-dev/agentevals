@@ -1,5 +1,6 @@
 import datetime
 
+from agentevals.api.v1alpha1 import annotations_pb2 as _annotations_pb2
 from agentevals.api.v1alpha1 import common_pb2 as _common_pb2
 from agentevals.api.v1alpha1 import evaluation_pb2 as _evaluation_pb2
 from google.protobuf import struct_pb2 as _struct_pb2
@@ -272,3 +273,19 @@ class WatchRunResponse(_message.Message):
     run: Run
     results: _containers.RepeatedCompositeFieldContainer[Result]
     def __init__(self, run: _Optional[_Union[Run, _Mapping]] = ..., results: _Optional[_Iterable[_Union[Result, _Mapping]]] = ...) -> None: ...
+
+class ListRunAnnotationsRequest(_message.Message):
+    __slots__ = ("run_id", "page")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    PAGE_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    page: _common_pb2.PageRequest
+    def __init__(self, run_id: _Optional[str] = ..., page: _Optional[_Union[_common_pb2.PageRequest, _Mapping]] = ...) -> None: ...
+
+class ListRunAnnotationsResponse(_message.Message):
+    __slots__ = ("annotations", "page")
+    ANNOTATIONS_FIELD_NUMBER: _ClassVar[int]
+    PAGE_FIELD_NUMBER: _ClassVar[int]
+    annotations: _containers.RepeatedCompositeFieldContainer[_annotations_pb2.RunAnnotation]
+    page: _common_pb2.PageResponse
+    def __init__(self, annotations: _Optional[_Iterable[_Union[_annotations_pb2.RunAnnotation, _Mapping]]] = ..., page: _Optional[_Union[_common_pb2.PageResponse, _Mapping]] = ...) -> None: ...

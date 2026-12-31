@@ -10,7 +10,8 @@ The contract lives in [`proto/agentevals/api/v1alpha1`](../proto/agentevals/api/
 |---------|---------|
 | `SessionService` | `ListSessions`, `GetSession`, `WatchSessions` (every current session, then each change) |
 | `EvaluationService` | `ListMetrics`, `EvaluateTraces` (streams progress and results), `ValidateEvalParams` (checks evaluation parameters without evaluating) |
-| `RunService` | `SubmitRun`, `GetRun`, `ListRuns`, `CancelRun`, `ListRunResults`, `WatchRun`. Needs the Postgres backend, see [Run History](run-history.md) |
+| `RunService` | `SubmitRun`, `GetRun`, `ListRuns`, `CancelRun`, `ListRunResults`, `WatchRun`, `ListRunAnnotations`. Needs the Postgres backend, see [Run History](run-history.md) |
+| `AnnotationService` | `CreateQueue`, `ListQueues`, `DeleteQueue`, `AddQueueItem`, `ListQueueItems`, `DeleteQueueItem`, `AnnotateQueueItem`. Queues are kept in Postgres, or in memory without it |
 | `ConversionService` | `ConvertTraces` (trace files to conversations and a golden eval set) |
 | `SystemService` | `GetVersion`, `GetConfig` |
 

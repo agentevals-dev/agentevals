@@ -1,4 +1,4 @@
-"""The five v1alpha1 services. Each method only translates: the work happens in the same code the
+"""The six v1alpha1 services. Each method only translates: the work happens in the same code the
 REST API and the CLI use."""
 
 from __future__ import annotations
@@ -11,9 +11,9 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import grpc
 
@@ -24,8 +24,10 @@ from ...config import MAX_RUBRIC_ID_LENGTH, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRICS_
 from ...genai.extract import extract_conversation
 from ...run.service import RunService, RunSubmitConflict
 from ...runner import evaluation_groups
-from ...storage.models import RunStatus
+from ...storage.models import Annotation, AnnotationQueue, RunStatus
+from ...storage.repos import AnnotationConflict, AnnotationRepository, AnnotationStorageFull
 from ...streaming.manager import LiveManager, TooManyWatchers
+from ..annotation_routes import AnnotateRequest, CreateQueueRequest
 from ..evaluation import (
     CredentialResolutionError,
     Done,
@@ -36,7 +38,10 @@ from ..evaluation import (
     Progress,
     stream_evaluation,
 )
+from ..queue_items import ItemRefused, Refusal, add_session
 from ..v1alpha1 import (
+    annotations_pb2,
+    annotations_pb2_grpc,
     common_pb2,
     conversion_pb2,
     conversion_pb2_grpc,
@@ -51,7 +56,15 @@ from ..v1alpha1 import (
 )
 from ..views import conversation_view
 from . import convert
-from .policy import REASON_RUN_SPEC_CONFLICT, ApiError, rpc, validation_message
+from .policy import (
+    REASON_ANNOTATION_CONFLICT,
+    REASON_ANNOTATION_STORAGE_FULL,
+    REASON_RUN_SPEC_CONFLICT,
+    REASON_STORAGE_NOT_CONFIGURED,
+    ApiError,
+    rpc,
+    validation_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +89,7 @@ class ApiContext:
     manager: LiveManager
     run_service: RunService | None = None
     ports: Ports = Ports()
+    annotations: AnnotationRepository | None = None
 
 
 # ---------------------------------------------------------------- paging
@@ -316,6 +330,150 @@ class RunServicer(runs_pb2_grpc.RunServiceServicer):
             await asyncio.sleep(WATCH_RUN_POLL_SECONDS)
             run = await self._run(request.run_id)
 
+    @rpc(storage=True)
+    async def ListRunAnnotations(self, request, context):  # noqa: N802
+        size = _page_size(request.page)
+        run = await self._run(request.run_id)
+        offset = int(_from_token(request.page.page_token).get("offset", 0)) if request.page.page_token else 0
+        annotations = await self.run_service.list_annotations(run.run_id)
+        page = annotations[offset : offset + size]
+        response = runs_pb2.ListRunAnnotationsResponse(annotations=[convert.run_annotation_to_pb(a) for a in page])
+        if offset + size < len(annotations):
+            response.page.next_page_token = _token({"offset": offset + size})
+        return response
+
+
+# ---------------------------------------------------------------- annotations
+
+_REFUSAL_CODE = {
+    Refusal.SESSION_NOT_FOUND: grpc.StatusCode.NOT_FOUND,
+    Refusal.SESSION_RUNNING: grpc.StatusCode.FAILED_PRECONDITION,
+    Refusal.SESSION_HAS_NO_TRACE: grpc.StatusCode.FAILED_PRECONDITION,
+    Refusal.SESSION_CHANGED: grpc.StatusCode.FAILED_PRECONDITION,
+    Refusal.SESSION_TOO_LARGE: grpc.StatusCode.RESOURCE_EXHAUSTED,
+    Refusal.QUEUE_NOT_FOUND: grpc.StatusCode.NOT_FOUND,
+    Refusal.ITEM_NOT_FOUND: grpc.StatusCode.NOT_FOUND,
+    Refusal.DIFFERENT_COPY: grpc.StatusCode.ALREADY_EXISTS,
+}
+
+
+def _missing(what: Refusal, value: str) -> ApiError:
+    return ApiError(grpc.StatusCode.NOT_FOUND, f"{what.value.split('_')[0].lower()} {value} not found", what.value)
+
+
+def _storage_full(exc: Exception) -> ApiError:
+    return ApiError(grpc.StatusCode.RESOURCE_EXHAUSTED, str(exc), REASON_ANNOTATION_STORAGE_FULL)
+
+
+def _replaces(request) -> datetime | None:
+    if not request.HasField("replaces"):
+        return None
+    if request.replaces.nanos % 1000:
+        raise ApiError.invalid("replaces must be in whole microseconds")
+    try:
+        return request.replaces.ToDatetime(tzinfo=UTC)
+    except ValueError as exc:
+        raise ApiError.invalid("replaces is not a valid timestamp") from exc
+
+
+class AnnotationServicer(annotations_pb2_grpc.AnnotationServiceServicer):
+    def __init__(self, context: ApiContext) -> None:
+        self._context = context
+
+    def _repo(self) -> AnnotationRepository:
+        if self._context.annotations is None:
+            raise ApiError(
+                grpc.StatusCode.FAILED_PRECONDITION,
+                "annotation storage is not available, check the storage settings",
+                REASON_STORAGE_NOT_CONFIGURED,
+            )
+        return self._context.annotations
+
+    @rpc()
+    async def CreateQueue(self, request, context):  # noqa: N802
+        name = CreateQueueRequest(name=request.name).name
+        queue = await self._repo().create_queue(AnnotationQueue(queue_id=uuid4(), name=name))
+        return annotations_pb2.CreateQueueResponse(queue=convert.queue_to_pb(queue))
+
+    @rpc()
+    async def ListQueues(self, request, context):  # noqa: N802
+        queues = await self._repo().list_queues()
+        return annotations_pb2.ListQueuesResponse(queues=[convert.queue_to_pb(q) for q in queues])
+
+    @rpc()
+    async def DeleteQueue(self, request, context):  # noqa: N802
+        if not await self._repo().delete_queue(_uuid(request.queue_id, "queue_id")):
+            raise _missing(Refusal.QUEUE_NOT_FOUND, request.queue_id)
+        return annotations_pb2.DeleteQueueResponse()
+
+    @rpc()
+    async def AddQueueItem(self, request, context):  # noqa: N802
+        queue_id = _uuid(request.queue_id, "queue_id")
+        try:
+            item, created = await add_session(
+                self._repo(), self._context.manager, queue_id, request.session_id, request.primary_trace_id or None
+            )
+        except AnnotationStorageFull as exc:
+            raise _storage_full(exc) from exc
+        except ItemRefused as exc:
+            raise ApiError(_REFUSAL_CODE[exc.reason], exc.message, exc.reason.value) from exc
+        return annotations_pb2.AddQueueItemResponse(item=convert.queue_item_to_pb(item), created=created)
+
+    @rpc()
+    async def ListQueueItems(self, request, context):  # noqa: N802
+        queue_id = _uuid(request.queue_id, "queue_id")
+        size = _page_size(request.page)
+        after = None
+        if request.page.page_token:
+            token = _from_token(request.page.page_token)
+            try:
+                after = (datetime.fromisoformat(str(token.get("t", ""))), UUID(str(token.get("id", ""))))
+            except ValueError as exc:
+                raise ApiError.invalid("page.page_token is not valid") from exc
+            if after[0].tzinfo is None:
+                raise ApiError.invalid("page.page_token is not valid")
+        items = await self._repo().list_items(queue_id, limit=size + 1, after=after)
+        if items is None:
+            raise _missing(Refusal.QUEUE_NOT_FOUND, request.queue_id)
+        page = items[:size]
+        response = annotations_pb2.ListQueueItemsResponse(items=[convert.queue_item_to_pb(i) for i in page])
+        if len(items) > size:
+            last = page[-1]
+            response.page.next_page_token = _token({"t": last.created_at.isoformat(), "id": str(last.item_id)})
+        return response
+
+    @rpc()
+    async def DeleteQueueItem(self, request, context):  # noqa: N802
+        queue_id, item_id = _uuid(request.queue_id, "queue_id"), _uuid(request.item_id, "item_id")
+        if not await self._repo().delete_item(queue_id, item_id):
+            raise _missing(Refusal.ITEM_NOT_FOUND, request.item_id)
+        return annotations_pb2.DeleteQueueItemResponse()
+
+    @rpc()
+    async def AnnotateQueueItem(self, request, context):  # noqa: N802
+        queue_id, item_id = _uuid(request.queue_id, "queue_id"), _uuid(request.item_id, "item_id")
+        label = convert.ANNOTATION_LABEL_FROM_PB.get(request.label)
+        if label is None:
+            raise ApiError.invalid(
+                "label must be ANNOTATION_LABEL_LOOKS_CORRECT or ANNOTATION_LABEL_DOESNT_LOOK_CORRECT"
+            )
+        payload = AnnotateRequest(label=label, comment=request.comment, replaces=_replaces(request))
+        annotation = Annotation(label=payload.label, comment=payload.comment, annotated_at=datetime.now(UTC))
+        try:
+            item = await self._repo().annotate(queue_id, item_id, annotation, payload.replaces)
+        except AnnotationStorageFull as exc:
+            raise _storage_full(exc) from exc
+        except AnnotationConflict as exc:
+            raise ApiError(
+                grpc.StatusCode.ABORTED,
+                "someone else saved this annotation since you read it",
+                REASON_ANNOTATION_CONFLICT,
+                {"annotated_at": exc.item.annotation.annotated_at.isoformat() if exc.item.annotation else ""},
+            ) from exc
+        if item is None:
+            raise _missing(Refusal.ITEM_NOT_FOUND, request.item_id)
+        return annotations_pb2.AnnotateQueueItemResponse(item=convert.queue_item_to_pb(item))
+
 
 # ---------------------------------------------------------------- conversion
 
@@ -404,6 +562,11 @@ def servicers(context: ApiContext) -> list[tuple[Any, Any, Any]]:
             RunServicer(context),
             runs_pb2_grpc.add_RunServiceServicer_to_server,
             runs_pb2.DESCRIPTOR.services_by_name["RunService"],
+        ),
+        (
+            AnnotationServicer(context),
+            annotations_pb2_grpc.add_AnnotationServiceServicer_to_server,
+            annotations_pb2.DESCRIPTOR.services_by_name["AnnotationService"],
         ),
         (
             ConversionServicer(context),

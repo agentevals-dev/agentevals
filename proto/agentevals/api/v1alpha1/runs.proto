@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package agentevals.api.v1alpha1;
 
+import "agentevals/api/v1alpha1/annotations.proto";
 import "agentevals/api/v1alpha1/common.proto";
 import "agentevals/api/v1alpha1/evaluation.proto";
 import "google/protobuf/struct.proto";
@@ -23,6 +24,8 @@ service RunService {
   rpc ListRunResults(ListRunResultsRequest) returns (ListRunResultsResponse);
   // The run and its results, then each change, until the run reaches a terminal status.
   rpc WatchRun(WatchRunRequest) returns (stream WatchRunResponse);
+  // The annotations the run was scored with, kept after their queue changes or is deleted.
+  rpc ListRunAnnotations(ListRunAnnotationsRequest) returns (ListRunAnnotationsResponse);
 }
 
 enum RunStatus {
@@ -198,4 +201,14 @@ message WatchRunResponse {
   Run run = 1;
   // Results that are new or changed since the previous message.
   repeated Result results = 2;
+}
+
+message ListRunAnnotationsRequest {
+  string run_id = 1;
+  PageRequest page = 2;
+}
+
+message ListRunAnnotationsResponse {
+  repeated RunAnnotation annotations = 1;
+  PageResponse page = 2;
 }

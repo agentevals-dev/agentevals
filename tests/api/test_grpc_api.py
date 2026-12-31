@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 import grpc
 import pytest
 from fastapi.testclient import TestClient
-from google.protobuf import json_format, struct_pb2
+from google.protobuf import json_format, struct_pb2, timestamp_pb2
 from google.rpc import error_details_pb2, status_pb2
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 from grpc_reflection.v1alpha import reflection_pb2, reflection_pb2_grpc
@@ -29,6 +29,8 @@ from agentevals.api.rpc import convert, services
 from agentevals.api.rpc.server import start_api_server, stop_api_server
 from agentevals.api.rpc.services import ApiContext, Ports, SystemServicer
 from agentevals.api.v1alpha1 import (
+    annotations_pb2,
+    annotations_pb2_grpc,
     common_pb2,
     conversion_pb2,
     conversion_pb2_grpc,
@@ -66,6 +68,7 @@ SERVICES = [
     "agentevals.api.v1alpha1.SessionService",
     "agentevals.api.v1alpha1.EvaluationService",
     "agentevals.api.v1alpha1.RunService",
+    "agentevals.api.v1alpha1.AnnotationService",
     "agentevals.api.v1alpha1.ConversionService",
     "agentevals.api.v1alpha1.SystemService",
 ]
@@ -80,7 +83,12 @@ def repos():
 def context(repos, monkeypatch):
     for name in ("AGENTEVALS_API_TRACES", "AGENTEVALS_GRPC_REFLECTION"):
         monkeypatch.delenv(name, raising=False)
-    return ApiContext(manager=LiveManager(), run_service=RunService(repos.runs, repos.results), ports=PORTS)
+    return ApiContext(
+        manager=LiveManager(),
+        run_service=RunService(repos.runs, repos.results, repos.annotations),
+        ports=PORTS,
+        annotations=repos.annotations,
+    )
 
 
 @pytest.fixture
@@ -606,6 +614,7 @@ class TestRuns:
             ("CancelRun", runs_pb2.CancelRunRequest(run_id=str(uuid4()))),
             ("ListRunResults", runs_pb2.ListRunResultsRequest(run_id=str(uuid4()))),
             ("WatchRun", runs_pb2.WatchRunRequest(run_id=str(uuid4()))),
+            ("ListRunAnnotations", runs_pb2.ListRunAnnotationsRequest(run_id=str(uuid4()))),
         ],
     )
     async def test_runs_need_storage(self, channel, context, method, request_message):
@@ -813,6 +822,185 @@ def _result(run_id: UUID, n: int, scores: list[float | None]) -> Result:
         score=1.0,
         per_invocation_scores=scores,
     )
+
+
+class TestAnnotations:
+    async def test_queue_lifecycle(self, channel, context):
+        await _load(context.manager, "weather")
+        stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
+        queue = (await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="  review  "))).queue
+        assert queue.name == "review"
+
+        add = annotations_pb2.AddQueueItemRequest(queue_id=queue.queue_id, session_id="weather")
+        first = await stub.AddQueueItem(add)
+        again = await stub.AddQueueItem(add)
+        assert (first.created, again.created) == (True, False)
+        assert again.item.item_id == first.item.item_id
+        assert first.item.primary_trace_id == TRACE_ID
+        assert first.item.summary.trace_ids == [TRACE_ID]
+        [listed] = (await stub.ListQueues(annotations_pb2.ListQueuesRequest())).queues
+        assert (list(listed.session_ids), list(listed.primary_trace_ids)) == (["weather"], [TRACE_ID])
+
+        annotate = annotations_pb2.AnnotateQueueItemRequest(
+            queue_id=queue.queue_id,
+            item_id=first.item.item_id,
+            label=annotations_pb2.ANNOTATION_LABEL_DOESNT_LOOK_CORRECT,
+            comment="wrong tool",
+        )
+        saved = (await stub.AnnotateQueueItem(annotate)).item
+        assert (saved.annotation.label, saved.annotation.comment) == (annotate.label, "wrong tool")
+        with pytest.raises(grpc.aio.AioRpcError) as error:
+            await stub.AnnotateQueueItem(annotate)
+        assert error.value.code() == grpc.StatusCode.ABORTED
+        assert _error_info(error.value).reason == "ANNOTATION_CONFLICT"
+        annotate.replaces.CopyFrom(saved.annotation.annotated_at)
+        annotate.label = annotations_pb2.ANNOTATION_LABEL_LOOKS_CORRECT
+        assert (await stub.AnnotateQueueItem(annotate)).item.annotation.label == annotate.label
+
+        await stub.DeleteQueueItem(
+            annotations_pb2.DeleteQueueItemRequest(queue_id=queue.queue_id, item_id=first.item.item_id)
+        )
+        items = (await stub.ListQueueItems(annotations_pb2.ListQueueItemsRequest(queue_id=queue.queue_id))).items
+        assert list(items) == []
+        await stub.DeleteQueue(annotations_pb2.DeleteQueueRequest(queue_id=queue.queue_id))
+        with pytest.raises(grpc.aio.AioRpcError) as error:
+            await stub.DeleteQueue(annotations_pb2.DeleteQueueRequest(queue_id=queue.queue_id))
+        assert error.value.code() == grpc.StatusCode.NOT_FOUND
+
+    async def test_items_page_in_order(self, channel, context):
+        stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
+        queue = (await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="q"))).queue
+        document = copy.deepcopy(DOCUMENT)
+        for resource_spans in document["resourceSpans"]:
+            for scope_spans in resource_spans["scopeSpans"]:
+                for span in scope_spans["spans"]:
+                    span["traceId"] = "f" * 32
+        for name, doc in (("a", DOCUMENT), ("b", document)):
+            await _load(context.manager, name, doc)
+            await stub.AddQueueItem(annotations_pb2.AddQueueItemRequest(queue_id=queue.queue_id, session_id=name))
+        request = annotations_pb2.ListQueueItemsRequest(queue_id=queue.queue_id, page=common_pb2.PageRequest(limit=1))
+        first = await stub.ListQueueItems(request)
+        request.page.page_token = first.page.next_page_token
+        second = await stub.ListQueueItems(request)
+        assert [first.items[0].session_id, second.items[0].session_id] == ["a", "b"]
+        assert second.page.next_page_token == ""
+
+    @pytest.mark.parametrize(
+        ("request_message", "code", "reason"),
+        [
+            (annotations_pb2.AddQueueItemRequest(session_id="nope"), grpc.StatusCode.NOT_FOUND, "SESSION_NOT_FOUND"),
+            (
+                annotations_pb2.AddQueueItemRequest(session_id="weather", primary_trace_id="0" * 32),
+                grpc.StatusCode.FAILED_PRECONDITION,
+                "SESSION_CHANGED",
+            ),
+            (annotations_pb2.AnnotateQueueItemRequest(), grpc.StatusCode.INVALID_ARGUMENT, "INVALID_REQUEST"),
+        ],
+    )
+    async def test_refusals_carry_a_reason(self, channel, context, request_message, code, reason):
+        await _load(context.manager, "weather")
+        stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
+        queue = (await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="q"))).queue
+        request_message.queue_id = queue.queue_id
+        if isinstance(request_message, annotations_pb2.AnnotateQueueItemRequest):
+            request_message.item_id = str(uuid4())
+        method = (
+            stub.AddQueueItem
+            if isinstance(request_message, annotations_pb2.AddQueueItemRequest)
+            else stub.AnnotateQueueItem
+        )
+        with pytest.raises(grpc.aio.AioRpcError) as error:
+            await method(request_message)
+        assert (error.value.code(), _error_info(error.value).reason) == (code, reason)
+
+    async def test_an_unknown_queue_and_a_blank_name_are_refused(self, channel, context):
+        await _load(context.manager, "weather")
+        stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
+        with pytest.raises(grpc.aio.AioRpcError) as error:
+            await stub.AddQueueItem(annotations_pb2.AddQueueItemRequest(queue_id=str(uuid4()), session_id="weather"))
+        assert _error_info(error.value).reason == "QUEUE_NOT_FOUND"
+        with pytest.raises(grpc.aio.AioRpcError) as error:
+            await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="  "))
+        assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+    def test_every_refusal_has_a_status_in_both_apis(self):
+        from agentevals.api import annotation_routes
+        from agentevals.api.queue_items import Refusal
+
+        assert set(annotation_routes._REFUSAL_STATUS) == set(Refusal) == set(services._REFUSAL_CODE)
+
+    async def test_bad_input_is_invalid_not_internal(self, channel, context):
+        await _load(context.manager, "weather")
+        stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
+        queue = (await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="q"))).queue
+        item = (
+            await stub.AddQueueItem(annotations_pb2.AddQueueItemRequest(queue_id=queue.queue_id, session_id="weather"))
+        ).item
+        base = dict(queue_id=queue.queue_id, item_id=item.item_id, label=annotations_pb2.ANNOTATION_LABEL_LOOKS_CORRECT)
+        naive = base64.urlsafe_b64encode(json.dumps({"t": "2026-01-01T00:00:00", "id": str(uuid4())}).encode()).decode()
+        calls = [
+            stub.AnnotateQueueItem(annotations_pb2.AnnotateQueueItemRequest(**base, comment="x" * 10_001)),
+            stub.AnnotateQueueItem(annotations_pb2.AnnotateQueueItemRequest(**base, comment="a\x00b")),
+            stub.AnnotateQueueItem(
+                annotations_pb2.AnnotateQueueItemRequest(**base, replaces=timestamp_pb2.Timestamp(seconds=1, nanos=1))
+            ),
+            stub.AnnotateQueueItem(
+                annotations_pb2.AnnotateQueueItemRequest(**base, replaces=timestamp_pb2.Timestamp(nanos=1_000_000_000))
+            ),
+            stub.ListQueueItems(
+                annotations_pb2.ListQueueItemsRequest(
+                    queue_id=queue.queue_id, page=common_pb2.PageRequest(page_token=naive)
+                )
+            ),
+        ]
+        for call in calls:
+            with pytest.raises(grpc.aio.AioRpcError) as error:
+                await call
+            assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+    async def test_a_missing_queue_or_item_has_a_reason(self, channel):
+        stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
+        missing_queue, missing_item = str(uuid4()), str(uuid4())
+        calls = [
+            (stub.ListQueueItems(annotations_pb2.ListQueueItemsRequest(queue_id=missing_queue)), "QUEUE_NOT_FOUND"),
+            (stub.DeleteQueue(annotations_pb2.DeleteQueueRequest(queue_id=missing_queue)), "QUEUE_NOT_FOUND"),
+            (
+                stub.DeleteQueueItem(
+                    annotations_pb2.DeleteQueueItemRequest(queue_id=missing_queue, item_id=missing_item)
+                ),
+                "ITEM_NOT_FOUND",
+            ),
+        ]
+        for call, reason in calls:
+            with pytest.raises(grpc.aio.AioRpcError) as error:
+                await call
+            assert (error.value.code(), _error_info(error.value).reason) == (grpc.StatusCode.NOT_FOUND, reason)
+
+    async def test_queues_need_annotation_storage(self, channel, context):
+        context.annotations = None
+        with pytest.raises(grpc.aio.AioRpcError) as error:
+            await annotations_pb2_grpc.AnnotationServiceStub(channel).ListQueues(annotations_pb2.ListQueuesRequest())
+        assert error.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+        assert _error_info(error.value).reason == "STORAGE_NOT_CONFIGURED"
+
+    async def test_a_run_lists_the_annotations_it_was_scored_with(self, channel, repos):
+        from agentevals.storage.models import RunAnnotation
+
+        run = (await runs_pb2_grpc.RunServiceStub(channel).SubmitRun(runs_pb2.SubmitRunRequest(spec=_run_spec()))).run
+        label = RunAnnotation(
+            label="looks_correct", comment="ok", annotated_at=datetime.now(UTC), trace_id=TRACE_ID, session_id="s"
+        )
+        other = label.model_copy(update={"session_id": "t", "comment": "also"})
+        await repos.annotations.add_run_annotations(UUID(run.run_id), [label, other])
+        stub = runs_pb2_grpc.RunServiceStub(channel)
+        request = runs_pb2.ListRunAnnotationsRequest(run_id=run.run_id, page=common_pb2.PageRequest(limit=1))
+        first = await stub.ListRunAnnotations(request)
+        request.page.page_token = first.page.next_page_token
+        second = await stub.ListRunAnnotations(request)
+        [kept] = first.annotations
+        assert (kept.trace_id, kept.annotation.label) == (TRACE_ID, annotations_pb2.ANNOTATION_LABEL_LOOKS_CORRECT)
+        assert {kept.annotation.comment, second.annotations[0].annotation.comment} == {"ok", "also"}
+        assert second.page.next_page_token == ""
 
 
 class TestConversion:

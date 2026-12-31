@@ -46,6 +46,11 @@ class RunServiceStub(object):
                 request_serializer=agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.WatchRunRequest.SerializeToString,
                 response_deserializer=agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.WatchRunResponse.FromString,
                 _registered_method=True)
+        self.ListRunAnnotations = channel.unary_unary(
+                '/agentevals.api.v1alpha1.RunService/ListRunAnnotations',
+                request_serializer=agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.ListRunAnnotationsRequest.SerializeToString,
+                response_deserializer=agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.ListRunAnnotationsResponse.FromString,
+                _registered_method=True)
 
 
 class RunServiceServicer(object):
@@ -94,6 +99,13 @@ class RunServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListRunAnnotations(self, request, context):
+        """The annotations the run was scored with, kept after their queue changes or is deleted.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_RunServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -126,6 +138,11 @@ def add_RunServiceServicer_to_server(servicer, server):
                     servicer.WatchRun,
                     request_deserializer=agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.WatchRunRequest.FromString,
                     response_serializer=agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.WatchRunResponse.SerializeToString,
+            ),
+            'ListRunAnnotations': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRunAnnotations,
+                    request_deserializer=agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.ListRunAnnotationsRequest.FromString,
+                    response_serializer=agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.ListRunAnnotationsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -292,6 +309,33 @@ class RunService(object):
             '/agentevals.api.v1alpha1.RunService/WatchRun',
             agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.WatchRunRequest.SerializeToString,
             agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.WatchRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListRunAnnotations(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agentevals.api.v1alpha1.RunService/ListRunAnnotations',
+            agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.ListRunAnnotationsRequest.SerializeToString,
+            agentevals_dot_api_dot_v1alpha1_dot_runs__pb2.ListRunAnnotationsResponse.FromString,
             options,
             channel_credentials,
             insecure,

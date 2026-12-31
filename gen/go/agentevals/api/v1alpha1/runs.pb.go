@@ -1506,11 +1506,115 @@ func (x *WatchRunResponse) GetResults() []*Result {
 	return nil
 }
 
+type ListRunAnnotationsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Page          *PageRequest           `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListRunAnnotationsRequest) Reset() {
+	*x = ListRunAnnotationsRequest{}
+	mi := &file_agentevals_api_v1alpha1_runs_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListRunAnnotationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListRunAnnotationsRequest) ProtoMessage() {}
+
+func (x *ListRunAnnotationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agentevals_api_v1alpha1_runs_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListRunAnnotationsRequest.ProtoReflect.Descriptor instead.
+func (*ListRunAnnotationsRequest) Descriptor() ([]byte, []int) {
+	return file_agentevals_api_v1alpha1_runs_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListRunAnnotationsRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *ListRunAnnotationsRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+type ListRunAnnotationsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Annotations   []*RunAnnotation       `protobuf:"bytes,1,rep,name=annotations,proto3" json:"annotations,omitempty"`
+	Page          *PageResponse          `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListRunAnnotationsResponse) Reset() {
+	*x = ListRunAnnotationsResponse{}
+	mi := &file_agentevals_api_v1alpha1_runs_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListRunAnnotationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListRunAnnotationsResponse) ProtoMessage() {}
+
+func (x *ListRunAnnotationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agentevals_api_v1alpha1_runs_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListRunAnnotationsResponse.ProtoReflect.Descriptor instead.
+func (*ListRunAnnotationsResponse) Descriptor() ([]byte, []int) {
+	return file_agentevals_api_v1alpha1_runs_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ListRunAnnotationsResponse) GetAnnotations() []*RunAnnotation {
+	if x != nil {
+		return x.Annotations
+	}
+	return nil
+}
+
+func (x *ListRunAnnotationsResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
 var File_agentevals_api_v1alpha1_runs_proto protoreflect.FileDescriptor
 
 const file_agentevals_api_v1alpha1_runs_proto_rawDesc = "" +
 	"\n" +
-	"\"agentevals/api/v1alpha1/runs.proto\x12\x17agentevals.api.v1alpha1\x1a$agentevals/api/v1alpha1/common.proto\x1a(agentevals/api/v1alpha1/evaluation.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x85\x01\n" +
+	"\"agentevals/api/v1alpha1/runs.proto\x12\x17agentevals.api.v1alpha1\x1a)agentevals/api/v1alpha1/annotations.proto\x1a$agentevals/api/v1alpha1/common.proto\x1a(agentevals/api/v1alpha1/evaluation.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x85\x01\n" +
 	"\x0fHttpTraceTarget\x12\x19\n" +
 	"\bbase_url\x18\x01 \x01(\tR\abaseUrl\x12\x19\n" +
 	"\btrace_id\x18\x02 \x01(\tR\atraceId\x12<\n" +
@@ -1616,7 +1720,13 @@ const file_agentevals_api_v1alpha1_runs_proto_rawDesc = "" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\"}\n" +
 	"\x10WatchRunResponse\x12.\n" +
 	"\x03run\x18\x01 \x01(\v2\x1c.agentevals.api.v1alpha1.RunR\x03run\x129\n" +
-	"\aresults\x18\x02 \x03(\v2\x1f.agentevals.api.v1alpha1.ResultR\aresults*\xa1\x01\n" +
+	"\aresults\x18\x02 \x03(\v2\x1f.agentevals.api.v1alpha1.ResultR\aresults\"l\n" +
+	"\x19ListRunAnnotationsRequest\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x128\n" +
+	"\x04page\x18\x02 \x01(\v2$.agentevals.api.v1alpha1.PageRequestR\x04page\"\xa1\x01\n" +
+	"\x1aListRunAnnotationsResponse\x12H\n" +
+	"\vannotations\x18\x01 \x03(\v2&.agentevals.api.v1alpha1.RunAnnotationR\vannotations\x129\n" +
+	"\x04page\x18\x02 \x01(\v2%.agentevals.api.v1alpha1.PageResponseR\x04page*\xa1\x01\n" +
 	"\tRunStatus\x12\x1a\n" +
 	"\x16RUN_STATUS_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11RUN_STATUS_QUEUED\x10\x01\x12\x16\n" +
@@ -1637,7 +1747,7 @@ const file_agentevals_api_v1alpha1_runs_proto_rawDesc = "" +
 	"\x15EVALUATOR_TYPE_REMOTE\x10\x03*J\n" +
 	"\vRunApproach\x12\x1c\n" +
 	"\x18RUN_APPROACH_UNSPECIFIED\x10\x00\x12\x1d\n" +
-	"\x19RUN_APPROACH_TRACE_REPLAY\x10\x012\xe6\x04\n" +
+	"\x19RUN_APPROACH_TRACE_REPLAY\x10\x012\xe5\x05\n" +
 	"\n" +
 	"RunService\x12b\n" +
 	"\tSubmitRun\x12).agentevals.api.v1alpha1.SubmitRunRequest\x1a*.agentevals.api.v1alpha1.SubmitRunResponse\x12Y\n" +
@@ -1645,7 +1755,8 @@ const file_agentevals_api_v1alpha1_runs_proto_rawDesc = "" +
 	"\bListRuns\x12(.agentevals.api.v1alpha1.ListRunsRequest\x1a).agentevals.api.v1alpha1.ListRunsResponse\x12b\n" +
 	"\tCancelRun\x12).agentevals.api.v1alpha1.CancelRunRequest\x1a*.agentevals.api.v1alpha1.CancelRunResponse\x12q\n" +
 	"\x0eListRunResults\x12..agentevals.api.v1alpha1.ListRunResultsRequest\x1a/.agentevals.api.v1alpha1.ListRunResultsResponse\x12a\n" +
-	"\bWatchRun\x12(.agentevals.api.v1alpha1.WatchRunRequest\x1a).agentevals.api.v1alpha1.WatchRunResponse0\x01BQZOgithub.com/agentevals-dev/agentevals/gen/go/agentevals/api/v1alpha1;apiv1alpha1b\x06proto3"
+	"\bWatchRun\x12(.agentevals.api.v1alpha1.WatchRunRequest\x1a).agentevals.api.v1alpha1.WatchRunResponse0\x01\x12}\n" +
+	"\x12ListRunAnnotations\x122.agentevals.api.v1alpha1.ListRunAnnotationsRequest\x1a3.agentevals.api.v1alpha1.ListRunAnnotationsResponseBQZOgithub.com/agentevals-dev/agentevals/gen/go/agentevals/api/v1alpha1;apiv1alpha1b\x06proto3"
 
 var (
 	file_agentevals_api_v1alpha1_runs_proto_rawDescOnce sync.Once
@@ -1660,100 +1771,108 @@ func file_agentevals_api_v1alpha1_runs_proto_rawDescGZIP() []byte {
 }
 
 var file_agentevals_api_v1alpha1_runs_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_agentevals_api_v1alpha1_runs_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_agentevals_api_v1alpha1_runs_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_agentevals_api_v1alpha1_runs_proto_goTypes = []any{
-	(RunStatus)(0),                 // 0: agentevals.api.v1alpha1.RunStatus
-	(ResultStatus)(0),              // 1: agentevals.api.v1alpha1.ResultStatus
-	(EvaluatorType)(0),             // 2: agentevals.api.v1alpha1.EvaluatorType
-	(RunApproach)(0),               // 3: agentevals.api.v1alpha1.RunApproach
-	(*HttpTraceTarget)(nil),        // 4: agentevals.api.v1alpha1.HttpTraceTarget
-	(*UploadedTraces)(nil),         // 5: agentevals.api.v1alpha1.UploadedTraces
-	(*TraceTarget)(nil),            // 6: agentevals.api.v1alpha1.TraceTarget
-	(*RunContext)(nil),             // 7: agentevals.api.v1alpha1.RunContext
-	(*RunSpec)(nil),                // 8: agentevals.api.v1alpha1.RunSpec
-	(*Run)(nil),                    // 9: agentevals.api.v1alpha1.Run
-	(*Result)(nil),                 // 10: agentevals.api.v1alpha1.Result
-	(*SubmitRunRequest)(nil),       // 11: agentevals.api.v1alpha1.SubmitRunRequest
-	(*SubmitRunResponse)(nil),      // 12: agentevals.api.v1alpha1.SubmitRunResponse
-	(*GetRunRequest)(nil),          // 13: agentevals.api.v1alpha1.GetRunRequest
-	(*GetRunResponse)(nil),         // 14: agentevals.api.v1alpha1.GetRunResponse
-	(*ListRunsRequest)(nil),        // 15: agentevals.api.v1alpha1.ListRunsRequest
-	(*ListRunsResponse)(nil),       // 16: agentevals.api.v1alpha1.ListRunsResponse
-	(*CancelRunRequest)(nil),       // 17: agentevals.api.v1alpha1.CancelRunRequest
-	(*CancelRunResponse)(nil),      // 18: agentevals.api.v1alpha1.CancelRunResponse
-	(*ListRunResultsRequest)(nil),  // 19: agentevals.api.v1alpha1.ListRunResultsRequest
-	(*ListRunResultsResponse)(nil), // 20: agentevals.api.v1alpha1.ListRunResultsResponse
-	(*WatchRunRequest)(nil),        // 21: agentevals.api.v1alpha1.WatchRunRequest
-	(*WatchRunResponse)(nil),       // 22: agentevals.api.v1alpha1.WatchRunResponse
-	nil,                            // 23: agentevals.api.v1alpha1.RunContext.HeadersEntry
-	nil,                            // 24: agentevals.api.v1alpha1.RunSpec.CredentialRefsEntry
-	(TraceFormat)(0),               // 25: agentevals.api.v1alpha1.TraceFormat
-	(*TraceDocument)(nil),          // 26: agentevals.api.v1alpha1.TraceDocument
-	(*OtlpTelemetry)(nil),          // 27: agentevals.api.v1alpha1.OtlpTelemetry
-	(*structpb.Struct)(nil),        // 28: google.protobuf.Struct
-	(*EvalParams)(nil),             // 29: agentevals.api.v1alpha1.EvalParams
-	(*timestamppb.Timestamp)(nil),  // 30: google.protobuf.Timestamp
-	(*InvocationResult)(nil),       // 31: agentevals.api.v1alpha1.InvocationResult
-	(*PageRequest)(nil),            // 32: agentevals.api.v1alpha1.PageRequest
-	(*PageResponse)(nil),           // 33: agentevals.api.v1alpha1.PageResponse
+	(RunStatus)(0),                     // 0: agentevals.api.v1alpha1.RunStatus
+	(ResultStatus)(0),                  // 1: agentevals.api.v1alpha1.ResultStatus
+	(EvaluatorType)(0),                 // 2: agentevals.api.v1alpha1.EvaluatorType
+	(RunApproach)(0),                   // 3: agentevals.api.v1alpha1.RunApproach
+	(*HttpTraceTarget)(nil),            // 4: agentevals.api.v1alpha1.HttpTraceTarget
+	(*UploadedTraces)(nil),             // 5: agentevals.api.v1alpha1.UploadedTraces
+	(*TraceTarget)(nil),                // 6: agentevals.api.v1alpha1.TraceTarget
+	(*RunContext)(nil),                 // 7: agentevals.api.v1alpha1.RunContext
+	(*RunSpec)(nil),                    // 8: agentevals.api.v1alpha1.RunSpec
+	(*Run)(nil),                        // 9: agentevals.api.v1alpha1.Run
+	(*Result)(nil),                     // 10: agentevals.api.v1alpha1.Result
+	(*SubmitRunRequest)(nil),           // 11: agentevals.api.v1alpha1.SubmitRunRequest
+	(*SubmitRunResponse)(nil),          // 12: agentevals.api.v1alpha1.SubmitRunResponse
+	(*GetRunRequest)(nil),              // 13: agentevals.api.v1alpha1.GetRunRequest
+	(*GetRunResponse)(nil),             // 14: agentevals.api.v1alpha1.GetRunResponse
+	(*ListRunsRequest)(nil),            // 15: agentevals.api.v1alpha1.ListRunsRequest
+	(*ListRunsResponse)(nil),           // 16: agentevals.api.v1alpha1.ListRunsResponse
+	(*CancelRunRequest)(nil),           // 17: agentevals.api.v1alpha1.CancelRunRequest
+	(*CancelRunResponse)(nil),          // 18: agentevals.api.v1alpha1.CancelRunResponse
+	(*ListRunResultsRequest)(nil),      // 19: agentevals.api.v1alpha1.ListRunResultsRequest
+	(*ListRunResultsResponse)(nil),     // 20: agentevals.api.v1alpha1.ListRunResultsResponse
+	(*WatchRunRequest)(nil),            // 21: agentevals.api.v1alpha1.WatchRunRequest
+	(*WatchRunResponse)(nil),           // 22: agentevals.api.v1alpha1.WatchRunResponse
+	(*ListRunAnnotationsRequest)(nil),  // 23: agentevals.api.v1alpha1.ListRunAnnotationsRequest
+	(*ListRunAnnotationsResponse)(nil), // 24: agentevals.api.v1alpha1.ListRunAnnotationsResponse
+	nil,                                // 25: agentevals.api.v1alpha1.RunContext.HeadersEntry
+	nil,                                // 26: agentevals.api.v1alpha1.RunSpec.CredentialRefsEntry
+	(TraceFormat)(0),                   // 27: agentevals.api.v1alpha1.TraceFormat
+	(*TraceDocument)(nil),              // 28: agentevals.api.v1alpha1.TraceDocument
+	(*OtlpTelemetry)(nil),              // 29: agentevals.api.v1alpha1.OtlpTelemetry
+	(*structpb.Struct)(nil),            // 30: google.protobuf.Struct
+	(*EvalParams)(nil),                 // 31: agentevals.api.v1alpha1.EvalParams
+	(*timestamppb.Timestamp)(nil),      // 32: google.protobuf.Timestamp
+	(*InvocationResult)(nil),           // 33: agentevals.api.v1alpha1.InvocationResult
+	(*PageRequest)(nil),                // 34: agentevals.api.v1alpha1.PageRequest
+	(*PageResponse)(nil),               // 35: agentevals.api.v1alpha1.PageResponse
+	(*RunAnnotation)(nil),              // 36: agentevals.api.v1alpha1.RunAnnotation
 }
 var file_agentevals_api_v1alpha1_runs_proto_depIdxs = []int32{
-	25, // 0: agentevals.api.v1alpha1.HttpTraceTarget.format:type_name -> agentevals.api.v1alpha1.TraceFormat
-	26, // 1: agentevals.api.v1alpha1.TraceTarget.inline:type_name -> agentevals.api.v1alpha1.TraceDocument
-	27, // 2: agentevals.api.v1alpha1.TraceTarget.otlp:type_name -> agentevals.api.v1alpha1.OtlpTelemetry
+	27, // 0: agentevals.api.v1alpha1.HttpTraceTarget.format:type_name -> agentevals.api.v1alpha1.TraceFormat
+	28, // 1: agentevals.api.v1alpha1.TraceTarget.inline:type_name -> agentevals.api.v1alpha1.TraceDocument
+	29, // 2: agentevals.api.v1alpha1.TraceTarget.otlp:type_name -> agentevals.api.v1alpha1.OtlpTelemetry
 	4,  // 3: agentevals.api.v1alpha1.TraceTarget.http:type_name -> agentevals.api.v1alpha1.HttpTraceTarget
 	5,  // 4: agentevals.api.v1alpha1.TraceTarget.uploaded:type_name -> agentevals.api.v1alpha1.UploadedTraces
-	23, // 5: agentevals.api.v1alpha1.RunContext.headers:type_name -> agentevals.api.v1alpha1.RunContext.HeadersEntry
+	25, // 5: agentevals.api.v1alpha1.RunContext.headers:type_name -> agentevals.api.v1alpha1.RunContext.HeadersEntry
 	3,  // 6: agentevals.api.v1alpha1.RunSpec.approach:type_name -> agentevals.api.v1alpha1.RunApproach
 	6,  // 7: agentevals.api.v1alpha1.RunSpec.target:type_name -> agentevals.api.v1alpha1.TraceTarget
-	28, // 8: agentevals.api.v1alpha1.RunSpec.adk_eval_set:type_name -> google.protobuf.Struct
-	29, // 9: agentevals.api.v1alpha1.RunSpec.eval_config:type_name -> agentevals.api.v1alpha1.EvalParams
-	28, // 10: agentevals.api.v1alpha1.RunSpec.sinks:type_name -> google.protobuf.Struct
+	30, // 8: agentevals.api.v1alpha1.RunSpec.adk_eval_set:type_name -> google.protobuf.Struct
+	31, // 9: agentevals.api.v1alpha1.RunSpec.eval_config:type_name -> agentevals.api.v1alpha1.EvalParams
+	30, // 10: agentevals.api.v1alpha1.RunSpec.sinks:type_name -> google.protobuf.Struct
 	7,  // 11: agentevals.api.v1alpha1.RunSpec.context:type_name -> agentevals.api.v1alpha1.RunContext
-	24, // 12: agentevals.api.v1alpha1.RunSpec.credential_refs:type_name -> agentevals.api.v1alpha1.RunSpec.CredentialRefsEntry
+	26, // 12: agentevals.api.v1alpha1.RunSpec.credential_refs:type_name -> agentevals.api.v1alpha1.RunSpec.CredentialRefsEntry
 	0,  // 13: agentevals.api.v1alpha1.Run.status:type_name -> agentevals.api.v1alpha1.RunStatus
 	8,  // 14: agentevals.api.v1alpha1.Run.spec:type_name -> agentevals.api.v1alpha1.RunSpec
-	28, // 15: agentevals.api.v1alpha1.Run.summary:type_name -> google.protobuf.Struct
-	30, // 16: agentevals.api.v1alpha1.Run.created_at:type_name -> google.protobuf.Timestamp
-	30, // 17: agentevals.api.v1alpha1.Run.started_at:type_name -> google.protobuf.Timestamp
-	30, // 18: agentevals.api.v1alpha1.Run.finished_at:type_name -> google.protobuf.Timestamp
+	30, // 15: agentevals.api.v1alpha1.Run.summary:type_name -> google.protobuf.Struct
+	32, // 16: agentevals.api.v1alpha1.Run.created_at:type_name -> google.protobuf.Timestamp
+	32, // 17: agentevals.api.v1alpha1.Run.started_at:type_name -> google.protobuf.Timestamp
+	32, // 18: agentevals.api.v1alpha1.Run.finished_at:type_name -> google.protobuf.Timestamp
 	2,  // 19: agentevals.api.v1alpha1.Result.evaluator_type:type_name -> agentevals.api.v1alpha1.EvaluatorType
 	1,  // 20: agentevals.api.v1alpha1.Result.status:type_name -> agentevals.api.v1alpha1.ResultStatus
-	31, // 21: agentevals.api.v1alpha1.Result.per_invocation:type_name -> agentevals.api.v1alpha1.InvocationResult
-	28, // 22: agentevals.api.v1alpha1.Result.details:type_name -> google.protobuf.Struct
-	28, // 23: agentevals.api.v1alpha1.Result.tokens_used:type_name -> google.protobuf.Struct
-	30, // 24: agentevals.api.v1alpha1.Result.created_at:type_name -> google.protobuf.Timestamp
+	33, // 21: agentevals.api.v1alpha1.Result.per_invocation:type_name -> agentevals.api.v1alpha1.InvocationResult
+	30, // 22: agentevals.api.v1alpha1.Result.details:type_name -> google.protobuf.Struct
+	30, // 23: agentevals.api.v1alpha1.Result.tokens_used:type_name -> google.protobuf.Struct
+	32, // 24: agentevals.api.v1alpha1.Result.created_at:type_name -> google.protobuf.Timestamp
 	8,  // 25: agentevals.api.v1alpha1.SubmitRunRequest.spec:type_name -> agentevals.api.v1alpha1.RunSpec
 	9,  // 26: agentevals.api.v1alpha1.SubmitRunResponse.run:type_name -> agentevals.api.v1alpha1.Run
 	9,  // 27: agentevals.api.v1alpha1.GetRunResponse.run:type_name -> agentevals.api.v1alpha1.Run
 	0,  // 28: agentevals.api.v1alpha1.ListRunsRequest.statuses:type_name -> agentevals.api.v1alpha1.RunStatus
-	32, // 29: agentevals.api.v1alpha1.ListRunsRequest.page:type_name -> agentevals.api.v1alpha1.PageRequest
+	34, // 29: agentevals.api.v1alpha1.ListRunsRequest.page:type_name -> agentevals.api.v1alpha1.PageRequest
 	9,  // 30: agentevals.api.v1alpha1.ListRunsResponse.runs:type_name -> agentevals.api.v1alpha1.Run
-	33, // 31: agentevals.api.v1alpha1.ListRunsResponse.page:type_name -> agentevals.api.v1alpha1.PageResponse
+	35, // 31: agentevals.api.v1alpha1.ListRunsResponse.page:type_name -> agentevals.api.v1alpha1.PageResponse
 	9,  // 32: agentevals.api.v1alpha1.CancelRunResponse.run:type_name -> agentevals.api.v1alpha1.Run
-	32, // 33: agentevals.api.v1alpha1.ListRunResultsRequest.page:type_name -> agentevals.api.v1alpha1.PageRequest
+	34, // 33: agentevals.api.v1alpha1.ListRunResultsRequest.page:type_name -> agentevals.api.v1alpha1.PageRequest
 	10, // 34: agentevals.api.v1alpha1.ListRunResultsResponse.results:type_name -> agentevals.api.v1alpha1.Result
-	33, // 35: agentevals.api.v1alpha1.ListRunResultsResponse.page:type_name -> agentevals.api.v1alpha1.PageResponse
+	35, // 35: agentevals.api.v1alpha1.ListRunResultsResponse.page:type_name -> agentevals.api.v1alpha1.PageResponse
 	9,  // 36: agentevals.api.v1alpha1.WatchRunResponse.run:type_name -> agentevals.api.v1alpha1.Run
 	10, // 37: agentevals.api.v1alpha1.WatchRunResponse.results:type_name -> agentevals.api.v1alpha1.Result
-	28, // 38: agentevals.api.v1alpha1.RunSpec.CredentialRefsEntry.value:type_name -> google.protobuf.Struct
-	11, // 39: agentevals.api.v1alpha1.RunService.SubmitRun:input_type -> agentevals.api.v1alpha1.SubmitRunRequest
-	13, // 40: agentevals.api.v1alpha1.RunService.GetRun:input_type -> agentevals.api.v1alpha1.GetRunRequest
-	15, // 41: agentevals.api.v1alpha1.RunService.ListRuns:input_type -> agentevals.api.v1alpha1.ListRunsRequest
-	17, // 42: agentevals.api.v1alpha1.RunService.CancelRun:input_type -> agentevals.api.v1alpha1.CancelRunRequest
-	19, // 43: agentevals.api.v1alpha1.RunService.ListRunResults:input_type -> agentevals.api.v1alpha1.ListRunResultsRequest
-	21, // 44: agentevals.api.v1alpha1.RunService.WatchRun:input_type -> agentevals.api.v1alpha1.WatchRunRequest
-	12, // 45: agentevals.api.v1alpha1.RunService.SubmitRun:output_type -> agentevals.api.v1alpha1.SubmitRunResponse
-	14, // 46: agentevals.api.v1alpha1.RunService.GetRun:output_type -> agentevals.api.v1alpha1.GetRunResponse
-	16, // 47: agentevals.api.v1alpha1.RunService.ListRuns:output_type -> agentevals.api.v1alpha1.ListRunsResponse
-	18, // 48: agentevals.api.v1alpha1.RunService.CancelRun:output_type -> agentevals.api.v1alpha1.CancelRunResponse
-	20, // 49: agentevals.api.v1alpha1.RunService.ListRunResults:output_type -> agentevals.api.v1alpha1.ListRunResultsResponse
-	22, // 50: agentevals.api.v1alpha1.RunService.WatchRun:output_type -> agentevals.api.v1alpha1.WatchRunResponse
-	45, // [45:51] is the sub-list for method output_type
-	39, // [39:45] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	34, // 38: agentevals.api.v1alpha1.ListRunAnnotationsRequest.page:type_name -> agentevals.api.v1alpha1.PageRequest
+	36, // 39: agentevals.api.v1alpha1.ListRunAnnotationsResponse.annotations:type_name -> agentevals.api.v1alpha1.RunAnnotation
+	35, // 40: agentevals.api.v1alpha1.ListRunAnnotationsResponse.page:type_name -> agentevals.api.v1alpha1.PageResponse
+	30, // 41: agentevals.api.v1alpha1.RunSpec.CredentialRefsEntry.value:type_name -> google.protobuf.Struct
+	11, // 42: agentevals.api.v1alpha1.RunService.SubmitRun:input_type -> agentevals.api.v1alpha1.SubmitRunRequest
+	13, // 43: agentevals.api.v1alpha1.RunService.GetRun:input_type -> agentevals.api.v1alpha1.GetRunRequest
+	15, // 44: agentevals.api.v1alpha1.RunService.ListRuns:input_type -> agentevals.api.v1alpha1.ListRunsRequest
+	17, // 45: agentevals.api.v1alpha1.RunService.CancelRun:input_type -> agentevals.api.v1alpha1.CancelRunRequest
+	19, // 46: agentevals.api.v1alpha1.RunService.ListRunResults:input_type -> agentevals.api.v1alpha1.ListRunResultsRequest
+	21, // 47: agentevals.api.v1alpha1.RunService.WatchRun:input_type -> agentevals.api.v1alpha1.WatchRunRequest
+	23, // 48: agentevals.api.v1alpha1.RunService.ListRunAnnotations:input_type -> agentevals.api.v1alpha1.ListRunAnnotationsRequest
+	12, // 49: agentevals.api.v1alpha1.RunService.SubmitRun:output_type -> agentevals.api.v1alpha1.SubmitRunResponse
+	14, // 50: agentevals.api.v1alpha1.RunService.GetRun:output_type -> agentevals.api.v1alpha1.GetRunResponse
+	16, // 51: agentevals.api.v1alpha1.RunService.ListRuns:output_type -> agentevals.api.v1alpha1.ListRunsResponse
+	18, // 52: agentevals.api.v1alpha1.RunService.CancelRun:output_type -> agentevals.api.v1alpha1.CancelRunResponse
+	20, // 53: agentevals.api.v1alpha1.RunService.ListRunResults:output_type -> agentevals.api.v1alpha1.ListRunResultsResponse
+	22, // 54: agentevals.api.v1alpha1.RunService.WatchRun:output_type -> agentevals.api.v1alpha1.WatchRunResponse
+	24, // 55: agentevals.api.v1alpha1.RunService.ListRunAnnotations:output_type -> agentevals.api.v1alpha1.ListRunAnnotationsResponse
+	49, // [49:56] is the sub-list for method output_type
+	42, // [42:49] is the sub-list for method input_type
+	42, // [42:42] is the sub-list for extension type_name
+	42, // [42:42] is the sub-list for extension extendee
+	0,  // [0:42] is the sub-list for field type_name
 }
 
 func init() { file_agentevals_api_v1alpha1_runs_proto_init() }
@@ -1761,6 +1880,7 @@ func file_agentevals_api_v1alpha1_runs_proto_init() {
 	if File_agentevals_api_v1alpha1_runs_proto != nil {
 		return
 	}
+	file_agentevals_api_v1alpha1_annotations_proto_init()
 	file_agentevals_api_v1alpha1_common_proto_init()
 	file_agentevals_api_v1alpha1_evaluation_proto_init()
 	file_agentevals_api_v1alpha1_runs_proto_msgTypes[2].OneofWrappers = []any{
@@ -1779,7 +1899,7 @@ func file_agentevals_api_v1alpha1_runs_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agentevals_api_v1alpha1_runs_proto_rawDesc), len(file_agentevals_api_v1alpha1_runs_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

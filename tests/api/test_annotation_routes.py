@@ -11,8 +11,8 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from agentevals.api import annotation_routes, run_labels
 from agentevals.api import evaluation as evaluation_module
+from agentevals.api import queue_items, run_labels
 from agentevals.api.app import create_app
 from agentevals.api.otlp_app import create_otlp_app
 from agentevals.otel.decode import decode_json_document
@@ -160,7 +160,7 @@ def test_running_missing_and_large_sessions_are_refused(client, mgr, queue, monk
     assert _add(client, queue, "nope").status_code == 404
     _ingest(mgr, "s", "t2")
     assert _add(client, f"{BASE}/{uuid4()}").status_code == 404
-    monkeypatch.setattr(annotation_routes, "_MAX_UPLOAD_BYTES", 10)
+    monkeypatch.setattr(queue_items, "_MAX_UPLOAD_BYTES", 10)
     assert _add(client, queue).status_code == 413
 
 

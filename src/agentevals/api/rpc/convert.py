@@ -25,9 +25,19 @@ from ...otel.decode import decode_logs_proto, decode_traces_proto
 from ...otel.encode import encode_traces
 from ...otel.model import Trace, build_traces
 from ...runner import MetricResult, RunResult, TraceResult
-from ...storage.models import Result, ResultStatus, Run, RunSpec, RunStatus
+from ...storage.models import (
+    Annotation,
+    AnnotationQueue,
+    AnnotationQueueItem,
+    Result,
+    ResultStatus,
+    Run,
+    RunAnnotation,
+    RunSpec,
+    RunStatus,
+)
 from ..redact import redact_run
-from ..v1alpha1 import common_pb2, evaluation_pb2, runs_pb2
+from ..v1alpha1 import annotations_pb2, common_pb2, evaluation_pb2, runs_pb2, views_pb2
 from ..views import json_safe
 from .policy import ApiError
 
@@ -441,3 +451,48 @@ def result_to_pb(result: Result) -> runs_pb2.Result:
     if result.latency_ms is not None:
         out.latency_ms = result.latency_ms
     return out
+
+
+ANNOTATION_LABEL = {
+    "looks_correct": annotations_pb2.ANNOTATION_LABEL_LOOKS_CORRECT,
+    "doesnt_look_correct": annotations_pb2.ANNOTATION_LABEL_DOESNT_LOOK_CORRECT,
+}
+ANNOTATION_LABEL_FROM_PB = {v: k for k, v in ANNOTATION_LABEL.items()}
+
+
+def annotation_to_pb(annotation: Annotation) -> annotations_pb2.Annotation:
+    return annotations_pb2.Annotation(
+        label=ANNOTATION_LABEL[annotation.label],
+        comment=annotation.comment,
+        annotated_at=_timestamp(annotation.annotated_at),
+    )
+
+
+def queue_to_pb(queue: AnnotationQueue) -> annotations_pb2.AnnotationQueue:
+    return annotations_pb2.AnnotationQueue(
+        queue_id=str(queue.queue_id),
+        name=queue.name,
+        session_ids=queue.session_ids,
+        created_at=_timestamp(queue.created_at),
+        primary_trace_ids=queue.primary_trace_ids,
+    )
+
+
+def queue_item_to_pb(item: AnnotationQueueItem) -> annotations_pb2.AnnotationQueueItem:
+    out = annotations_pb2.AnnotationQueueItem(
+        item_id=str(item.item_id),
+        queue_id=str(item.queue_id),
+        session_id=item.session_id,
+        primary_trace_id=item.primary_trace_id,
+        summary=json_format.Parse(item.summary, views_pb2.SessionSummary(), ignore_unknown_fields=True),
+        created_at=_timestamp(item.created_at),
+    )
+    if item.annotation is not None:
+        out.annotation.CopyFrom(annotation_to_pb(item.annotation))
+    return out
+
+
+def run_annotation_to_pb(annotation: RunAnnotation) -> annotations_pb2.RunAnnotation:
+    return annotations_pb2.RunAnnotation(
+        trace_id=annotation.trace_id, session_id=annotation.session_id, annotation=annotation_to_pb(annotation)
+    )
