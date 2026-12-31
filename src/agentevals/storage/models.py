@@ -111,6 +111,21 @@ class Run(BaseModel):
     cancel_requested: bool = False
 
 
+class TurnRef(BaseModel):
+    """A judged turn's anchor, as persisted on a saved :class:`Result` row.
+
+    Mirrors :class:`agentevals.runner.TurnRef` deliberately so the storage layer
+    does not import from the runner. Field names and semantics match that type.
+    """
+
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    trace_id: str
+    span_id: str
+    evaluated_trace_id: str
+    evaluated_span_id: str
+
+
 class Result(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
@@ -122,7 +137,11 @@ class Result(BaseModel):
     evaluator_type: Literal["builtin", "code", "remote"]
     status: ResultStatus
     score: float | None = None
+    # Parallel lists with matching length: scores[i] is the score for turn i,
+    # statuses[i] is the evaluator's status for turn i. Older rows that were
+    # written before statuses were persisted may have an empty statuses list.
     per_invocation_scores: list[float | None] = Field(default_factory=list)
+    per_invocation_statuses: list[str] = Field(default_factory=list)
     trace_id: str | None = None
     span_id: str | None = None
     details: dict[str, Any] = Field(default_factory=dict)
@@ -130,3 +149,11 @@ class Result(BaseModel):
     tokens_used: dict[str, Any] | None = None
     latency_ms: int | None = None
     created_at: datetime = Field(default_factory=_now)
+    # The matched eval set case. Distinct from eval_set_item_id (the evaluation
+    # group key). None on older rows and when no case matched.
+    eval_case_id: str | None = None
+    # How the case was chosen (for example "user_text"). None when unknown.
+    eval_case_match: str | None = None
+    # The judged turns in order. Parallel index to per_invocation_scores /
+    # per_invocation_statuses when populated. Empty on older rows.
+    turn_refs: list[TurnRef] = Field(default_factory=list)

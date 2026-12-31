@@ -27,8 +27,10 @@ from agentevals.config import (
     GroupBy,
     RemoteEvaluatorDef,
 )
-from agentevals.runner import MetricResult
+from agentevals.run.result_builder import build_results
+from agentevals.runner import MetricResult, RunResult, TraceResult, TurnRef
 from agentevals.storage.models import Result, ResultStatus, Run, RunSpec, RunStatus, TraceTarget
+from agentevals.storage.models import TurnRef as StoredTurnRef
 
 EVALUATION_PROTO = (
     Path(__file__).resolve().parents[2] / "proto" / "agentevals" / "api" / "v1alpha1" / "evaluation.proto"
@@ -252,3 +254,110 @@ class TestResults:
             (False, evaluation_pb2.EVAL_STATUS_FAILED),
         ]
         assert not out.HasField("duration_ms")
+
+    def test_saved_result_carries_case_identity(self):
+        """eval_case_id and eval_case_match round-trip through result_to_pb
+        distinctly from eval_set_item_id. Older rows with these fields unset
+        serialize as empty strings, matching the proto default."""
+        result = Result(
+            result_id="r1",
+            run_id=uuid4(),
+            eval_set_item_id="group-xyz",
+            eval_set_item_name="group-xyz",
+            evaluator_name="m",
+            evaluator_type="code",
+            status=ResultStatus.PASSED,
+            eval_case_id="east",
+            eval_case_match="user_text",
+        )
+        out = convert.result_to_pb(result)
+        assert out.eval_case_id == "east"
+        assert out.eval_case_match == "user_text"
+        assert out.eval_set_item_id == "group-xyz"
+
+        missing = Result(
+            result_id="r2",
+            run_id=uuid4(),
+            eval_set_item_id="group-xyz",
+            eval_set_item_name="group-xyz",
+            evaluator_name="m",
+            evaluator_type="code",
+            status=ResultStatus.PASSED,
+        )
+        out_missing = convert.result_to_pb(missing)
+        assert out_missing.eval_case_id == ""
+        assert out_missing.eval_case_match == ""
+
+    def test_saved_result_preserves_per_turn_status_and_turn_refs(self):
+        """Live-stream vs. saved-row parity on a two-turn case: both paths
+        must produce the same per-invocation statuses and turn refs so a
+        reader can verify a saved judgment without keeping the stream. This
+        reproduces the maintainer's #248 reproducer."""
+        refs = [
+            TurnRef(
+                trace_id=c * 32,
+                span_id=c * 16,
+                evaluated_trace_id=c * 32,
+                evaluated_span_id=c * 16,
+            )
+            for c in ("1", "2")
+        ]
+        metric = MetricResult(
+            metric_name="check",
+            eval_status="FAILED",
+            score=0.0,
+            per_invocation_scores=[None, 0.0],
+            per_invocation_statuses=["NOT_EVALUATED", "FAILED"],
+        )
+        group = TraceResult(
+            trace_id=refs[0].trace_id,
+            trace_ids=[r.trace_id for r in refs],
+            num_invocations=2,
+            turn_refs=refs,
+            metric_results=[metric],
+        )
+        params = EvalParams(evaluators=[CodeEvaluatorDef(name="check", path="./check.py")])
+
+        stream = convert.trace_result_to_pb(group)
+        [row] = build_results(uuid4(), params, RunResult(trace_results=[group]))
+        saved = convert.result_to_pb(row)
+
+        for calls in (stream.metric_results[0].per_invocation, saved.per_invocation):
+            assert not calls[0].HasField("score")
+            assert calls[1].HasField("score") and calls[1].score == 0
+            assert [c.status for c in calls] == [
+                evaluation_pb2.EVAL_STATUS_NOT_EVALUATED,
+                evaluation_pb2.EVAL_STATUS_FAILED,
+            ]
+
+        assert [t.trace_id for t in saved.turn_refs] == [r.trace_id for r in refs]
+        assert [t.span_id for t in saved.turn_refs] == [r.span_id for r in refs]
+        assert saved.trace_id == refs[0].trace_id
+        # Multi-turn: no single span anchor, so span_id stays empty and turn_refs
+        # carries identity for every graded turn.
+        assert saved.span_id == ""
+
+    def test_saved_result_stored_turn_refs_serialize(self):
+        """A Result built directly (not via build_results) with StoredTurnRef
+        entries also serializes cleanly — verifies the storage-side TurnRef
+        model is wire-compatible with the proto's TurnRef."""
+        result = Result(
+            result_id="r1",
+            run_id=uuid4(),
+            eval_set_item_id="i",
+            eval_set_item_name="n",
+            evaluator_name="m",
+            evaluator_type="code",
+            status=ResultStatus.PASSED,
+            turn_refs=[
+                StoredTurnRef(
+                    trace_id="a" * 32,
+                    span_id="a" * 16,
+                    evaluated_trace_id="a" * 32,
+                    evaluated_span_id="a" * 16,
+                )
+            ],
+        )
+        out = convert.result_to_pb(result)
+        assert len(out.turn_refs) == 1
+        assert out.turn_refs[0].trace_id == "a" * 32

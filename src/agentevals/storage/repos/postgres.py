@@ -67,6 +67,9 @@ def _row_to_result(row: "asyncpg.Record") -> Result:
     details = json.loads(details_json) if isinstance(details_json, str) else details_json
     tokens_json = row["tokens_used"]
     tokens = json.loads(tokens_json) if isinstance(tokens_json, str) else tokens_json
+    turn_refs_raw = row["turn_refs"]
+    if isinstance(turn_refs_raw, str):
+        turn_refs_raw = json.loads(turn_refs_raw)
     return Result(
         result_id=row["result_id"],
         run_id=row["run_id"],
@@ -77,6 +80,7 @@ def _row_to_result(row: "asyncpg.Record") -> Result:
         status=ResultStatus(row["status"]),
         score=row["score"],
         per_invocation_scores=list(row["per_invocation_scores"] or []),
+        per_invocation_statuses=list(row["per_invocation_statuses"] or []),
         trace_id=row["trace_id"],
         span_id=row["span_id"],
         details=dict(details) if details else {},
@@ -84,6 +88,9 @@ def _row_to_result(row: "asyncpg.Record") -> Result:
         tokens_used=dict(tokens) if tokens else None,
         latency_ms=row["latency_ms"],
         created_at=row["created_at"],
+        eval_case_id=row["eval_case_id"],
+        eval_case_match=row["eval_case_match"],
+        turn_refs=list(turn_refs_raw or []),
     )
 
 
@@ -357,6 +364,7 @@ class PostgresResultRepository:
                 r.status.value,
                 r.score,
                 list(r.per_invocation_scores),
+                list(r.per_invocation_statuses),
                 r.trace_id,
                 r.span_id,
                 json.dumps(r.details or {}),
@@ -364,6 +372,9 @@ class PostgresResultRepository:
                 json.dumps(r.tokens_used) if r.tokens_used is not None else None,
                 r.latency_ms,
                 r.created_at,
+                r.eval_case_id,
+                r.eval_case_match,
+                json.dumps([tr.model_dump() for tr in r.turn_refs]),
             )
             for r in results
         ]
@@ -374,18 +385,24 @@ class PostgresResultRepository:
                     INSERT INTO {self._t}
                         (result_id, run_id, eval_set_item_id, eval_set_item_name,
                          evaluator_name, evaluator_type, status, score,
-                         per_invocation_scores, trace_id, span_id, details,
-                         error_text, tokens_used, latency_ms, created_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb,
-                            $13, $14::jsonb, $15, $16)
+                         per_invocation_scores, per_invocation_statuses,
+                         trace_id, span_id, details,
+                         error_text, tokens_used, latency_ms, created_at,
+                         eval_case_id, eval_case_match, turn_refs)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                            $13::jsonb, $14, $15::jsonb, $16, $17, $18, $19, $20::jsonb)
                     ON CONFLICT (result_id) DO UPDATE SET
                         status = EXCLUDED.status,
                         score = EXCLUDED.score,
                         per_invocation_scores = EXCLUDED.per_invocation_scores,
+                        per_invocation_statuses = EXCLUDED.per_invocation_statuses,
                         details = EXCLUDED.details,
                         error_text = EXCLUDED.error_text,
                         tokens_used = EXCLUDED.tokens_used,
-                        latency_ms = EXCLUDED.latency_ms
+                        latency_ms = EXCLUDED.latency_ms,
+                        eval_case_id = EXCLUDED.eval_case_id,
+                        eval_case_match = EXCLUDED.eval_case_match,
+                        turn_refs = EXCLUDED.turn_refs
                     """,
                     rows,
                 )

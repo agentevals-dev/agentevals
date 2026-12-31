@@ -154,7 +154,7 @@ class Run(_message.Message):
     def __init__(self, run_id: _Optional[str] = ..., status: _Optional[_Union[RunStatus, str]] = ..., spec: _Optional[_Union[RunSpec, _Mapping]] = ..., attempt: _Optional[int] = ..., worker_id: _Optional[str] = ..., error: _Optional[str] = ..., summary: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., finished_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., cancel_requested: _Optional[bool] = ...) -> None: ...
 
 class Result(_message.Message):
-    __slots__ = ("result_id", "run_id", "eval_set_item_id", "eval_set_item_name", "evaluator_name", "evaluator_type", "status", "score", "per_invocation", "trace_id", "span_id", "details", "error_text", "tokens_used", "latency_ms", "created_at")
+    __slots__ = ("result_id", "run_id", "eval_set_item_id", "eval_set_item_name", "evaluator_name", "evaluator_type", "status", "score", "per_invocation", "trace_id", "span_id", "details", "error_text", "tokens_used", "latency_ms", "created_at", "eval_case_id", "eval_case_match", "turn_refs")
     RESULT_ID_FIELD_NUMBER: _ClassVar[int]
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     EVAL_SET_ITEM_ID_FIELD_NUMBER: _ClassVar[int]
@@ -171,6 +171,9 @@ class Result(_message.Message):
     TOKENS_USED_FIELD_NUMBER: _ClassVar[int]
     LATENCY_MS_FIELD_NUMBER: _ClassVar[int]
     CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    EVAL_CASE_ID_FIELD_NUMBER: _ClassVar[int]
+    EVAL_CASE_MATCH_FIELD_NUMBER: _ClassVar[int]
+    TURN_REFS_FIELD_NUMBER: _ClassVar[int]
     result_id: str
     run_id: str
     eval_set_item_id: str
@@ -187,7 +190,10 @@ class Result(_message.Message):
     tokens_used: _struct_pb2.Struct
     latency_ms: int
     created_at: _timestamp_pb2.Timestamp
-    def __init__(self, result_id: _Optional[str] = ..., run_id: _Optional[str] = ..., eval_set_item_id: _Optional[str] = ..., eval_set_item_name: _Optional[str] = ..., evaluator_name: _Optional[str] = ..., evaluator_type: _Optional[_Union[EvaluatorType, str]] = ..., status: _Optional[_Union[ResultStatus, str]] = ..., score: _Optional[float] = ..., per_invocation: _Optional[_Iterable[_Union[_evaluation_pb2.InvocationResult, _Mapping]]] = ..., trace_id: _Optional[str] = ..., span_id: _Optional[str] = ..., details: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., error_text: _Optional[str] = ..., tokens_used: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., latency_ms: _Optional[int] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    eval_case_id: str
+    eval_case_match: str
+    turn_refs: _containers.RepeatedCompositeFieldContainer[_evaluation_pb2.TurnRef]
+    def __init__(self, result_id: _Optional[str] = ..., run_id: _Optional[str] = ..., eval_set_item_id: _Optional[str] = ..., eval_set_item_name: _Optional[str] = ..., evaluator_name: _Optional[str] = ..., evaluator_type: _Optional[_Union[EvaluatorType, str]] = ..., status: _Optional[_Union[ResultStatus, str]] = ..., score: _Optional[float] = ..., per_invocation: _Optional[_Iterable[_Union[_evaluation_pb2.InvocationResult, _Mapping]]] = ..., trace_id: _Optional[str] = ..., span_id: _Optional[str] = ..., details: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., error_text: _Optional[str] = ..., tokens_used: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ..., latency_ms: _Optional[int] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., eval_case_id: _Optional[str] = ..., eval_case_match: _Optional[str] = ..., turn_refs: _Optional[_Iterable[_Union[_evaluation_pb2.TurnRef, _Mapping]]] = ...) -> None: ...
 
 class SubmitRunRequest(_message.Message):
     __slots__ = ("run_id", "spec")

@@ -131,7 +131,9 @@ message Result {
   EvaluatorType evaluator_type = 6;
   ResultStatus status = 7;
   optional double score = 8;
-  // One entry per turn, in turn order; status is not recorded.
+  // One entry per turn, in turn order. Both score and status are recorded; a
+  // turn that was not evaluated has EVAL_STATUS_NOT_EVALUATED, and older records
+  // written before statuses were persisted read as EVAL_STATUS_UNSPECIFIED.
   repeated InvocationResult per_invocation = 9;
   string trace_id = 10;
   string span_id = 11;
@@ -140,6 +142,14 @@ message Result {
   google.protobuf.Struct tokens_used = 14;
   optional int64 latency_ms = 15;
   google.protobuf.Timestamp created_at = 16;
+  // The matched eval set case. Distinct from eval_set_item_id, which is the
+  // evaluation group key. Empty on older records and when no case matched.
+  string eval_case_id = 17;
+  // How the case was matched (for example "user_text"). Empty when unknown.
+  string eval_case_match = 18;
+  // The judged turns, in order. Parallel index to per_invocation when both are
+  // populated. Empty on older records.
+  repeated TurnRef turn_refs = 19;
 }
 
 message SubmitRunRequest {

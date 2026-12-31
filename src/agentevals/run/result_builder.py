@@ -14,7 +14,7 @@ from uuid import UUID
 
 from ..config import EvalParams
 from ..runner import MetricResult, RunResult
-from ..storage.models import Result, ResultStatus, compute_result_id
+from ..storage.models import Result, ResultStatus, TurnRef, compute_result_id
 
 EvaluatorType = Literal["builtin", "code", "remote"]
 
@@ -38,6 +38,9 @@ def result_from_metric_result(
     evaluator_type: EvaluatorType,
     metric_result: MetricResult,
     span_id: str | None = None,
+    eval_case_id: str | None = None,
+    eval_case_match: str | None = None,
+    turn_refs: list[TurnRef] | None = None,
 ) -> Result:
     """Project an ADK :class:`MetricResult` onto a persistable :class:`Result`.
 
@@ -45,6 +48,10 @@ def result_from_metric_result(
     when ``eval_status`` would have been ``PASSED`` / ``FAILED``, so
     downstream consumers can filter on status alone without special-casing
     the error column.
+
+    ``per_invocation_statuses`` is carried alongside ``per_invocation_scores`` so a
+    saved result preserves the evaluator's per-turn verdict, which the streaming
+    path reports but older rows dropped (issue #248).
     """
     if metric_result.error:
         status = ResultStatus.ERRORED
@@ -67,11 +74,15 @@ def result_from_metric_result(
         status=status,
         score=metric_result.score,
         per_invocation_scores=list(metric_result.per_invocation_scores or []),
+        per_invocation_statuses=list(metric_result.per_invocation_statuses or []),
         trace_id=trace_id,
         span_id=span_id,
         details=metric_result.details or {},
         error_text=metric_result.error,
         latency_ms=latency_ms,
+        eval_case_id=eval_case_id,
+        eval_case_match=eval_case_match,
+        turn_refs=list(turn_refs or []),
     )
 
 
@@ -80,14 +91,17 @@ def build_results(run_id: UUID, params: EvalParams, run_result: RunResult) -> li
     of persistable :class:`Result` rows.
 
     ``eval_set_item_id`` and ``eval_set_item_name`` are the evaluation group key: the trace
-    id for single trace groups, the conversation key otherwise. ``span_id`` is the turn's
-    anchor span when the group has exactly one turn. Callers may post-process to attach
-    their own identifiers.
+    id for single trace groups, the conversation key otherwise. The matched eval set case
+    is carried separately on ``eval_case_id`` / ``eval_case_match`` so a reader can tell
+    which golden the result was graded against (issue #248). ``turn_refs`` preserves the
+    ordered list of judged turns; ``span_id`` remains set to the single-turn anchor for
+    backwards compatibility with readers that only look at it.
     """
     out: list[Result] = []
     for trace_result in run_result.trace_results:
         item_id = trace_result.group_key or trace_result.trace_id
         span_id = trace_result.turn_refs[0].span_id if len(trace_result.turn_refs) == 1 else None
+        saved_turn_refs = [TurnRef(**ref.model_dump()) for ref in trace_result.turn_refs]
         for mr in trace_result.metric_results:
             out.append(
                 result_from_metric_result(
@@ -98,6 +112,9 @@ def build_results(run_id: UUID, params: EvalParams, run_result: RunResult) -> li
                     evaluator_type=classify_evaluator(mr.metric_name, params),
                     metric_result=mr,
                     span_id=span_id,
+                    eval_case_id=trace_result.eval_case_id,
+                    eval_case_match=trace_result.eval_case_match,
+                    turn_refs=saved_turn_refs,
                 )
             )
     return out

@@ -12,7 +12,7 @@ from agentevals.run.result_builder import (
     result_from_metric_result,
     summarize_run_result,
 )
-from agentevals.runner import MetricResult, RunResult, TraceResult
+from agentevals.runner import MetricResult, RunResult, TraceResult, TurnRef
 from agentevals.storage.models import ResultStatus, compute_result_id
 
 
@@ -180,3 +180,108 @@ class TestSummarizeRunResult:
         summary = summarize_run_result(rr)
         assert summary["errors"] == ["loader failure"]
         assert summary["performance_metrics"] == {"p50": 100}
+
+
+def _turn_ref(c: str) -> TurnRef:
+    """A TurnRef whose four hex ids are the same character repeated. Lets a
+    test identify which turn a stored ref came from by eyeballing the output."""
+    return TurnRef(
+        trace_id=c * 32,
+        span_id=c * 16,
+        evaluated_trace_id=c * 32,
+        evaluated_span_id=c * 16,
+    )
+
+
+class TestEvalCaseIdentityAndPerTurnStatus:
+    """Round-trip the identity fields a saved Result needs to be self-describing:
+    the matched eval case id and match method (so the reader knows which golden
+    was graded against), the per-turn evaluator status (so the reader knows which
+    turn passed or failed), and the ordered turn refs (so the reader knows which
+    turn each score belongs to). See issue #248."""
+
+    def test_eval_case_id_and_match_are_threaded(self):
+        """A matched case's identity survives build_results; it does not collide
+        with the group key in eval_set_item_id."""
+        tr = TraceResult(
+            trace_id="trace-abc",
+            group_key="group-xyz",
+            eval_case_id="east",
+            eval_case_match="user_text",
+            num_invocations=1,
+            metric_results=[_mr()],
+        )
+        result = build_results(uuid4(), _params(), RunResult(trace_results=[tr]))[0]
+        assert result.eval_case_id == "east"
+        assert result.eval_case_match == "user_text"
+        # Legacy fields keep the group-key semantics; the matched case lives on
+        # its own fields rather than displacing them.
+        assert result.eval_set_item_id == "group-xyz"
+        assert result.eval_set_item_name == "group-xyz"
+
+    def test_eval_case_fields_none_when_unmatched(self):
+        """An older TraceResult with no matched case reads as None, not empty
+        string. Keeps 'unknown' distinguishable from 'matched with no id'."""
+        tr = TraceResult(trace_id="trace-1", num_invocations=1, metric_results=[_mr()])
+        result = build_results(uuid4(), _params(), RunResult(trace_results=[tr]))[0]
+        assert result.eval_case_id is None
+        assert result.eval_case_match is None
+
+    def test_per_invocation_statuses_are_persisted(self):
+        """The evaluator's per-turn verdict survives the builder. Before #248
+        was fixed, result_to_pb stamped every saved turn as EVAL_STATUS_UNSPECIFIED
+        because this field was dropped at the builder layer."""
+        mr = MetricResult(
+            metric_name="check",
+            eval_status="FAILED",
+            score=0.0,
+            per_invocation_scores=[None, 0.0],
+            per_invocation_statuses=["NOT_EVALUATED", "FAILED"],
+        )
+        tr = TraceResult(trace_id="t", num_invocations=2, metric_results=[mr])
+        result = build_results(uuid4(), _params(), RunResult(trace_results=[tr]))[0]
+        assert result.per_invocation_scores == [None, 0.0]
+        assert result.per_invocation_statuses == ["NOT_EVALUATED", "FAILED"]
+
+    def test_turn_refs_are_persisted_in_order(self):
+        refs = [_turn_ref("1"), _turn_ref("2")]
+        tr = TraceResult(
+            trace_id=refs[0].trace_id,
+            trace_ids=[r.trace_id for r in refs],
+            num_invocations=2,
+            turn_refs=refs,
+            metric_results=[_mr()],
+        )
+        result = build_results(uuid4(), _params(), RunResult(trace_results=[tr]))[0]
+        assert len(result.turn_refs) == 2
+        assert result.turn_refs[0].trace_id == "1" * 32
+        assert result.turn_refs[1].trace_id == "2" * 32
+
+    def test_two_turn_case_graded_only_on_second_turn(self):
+        """Reproduces the two-turn scenario from the #248 maintainer comment:
+        the evaluator scores only the second turn. The saved result must keep
+        both turn refs so a reader can tell which turn carries the FAILED
+        verdict, and must keep the per-turn statuses so the UNSPECIFIED bug
+        does not return."""
+        refs = [_turn_ref("1"), _turn_ref("2")]
+        mr = MetricResult(
+            metric_name="check",
+            eval_status="FAILED",
+            score=0.0,
+            per_invocation_scores=[None, 0.0],
+            per_invocation_statuses=["NOT_EVALUATED", "FAILED"],
+        )
+        tr = TraceResult(
+            trace_id=refs[0].trace_id,
+            trace_ids=[r.trace_id for r in refs],
+            num_invocations=2,
+            turn_refs=refs,
+            metric_results=[mr],
+        )
+        result = build_results(uuid4(), _params(), RunResult(trace_results=[tr]))[0]
+        assert [tr.trace_id for tr in result.turn_refs] == ["1" * 32, "2" * 32]
+        assert result.per_invocation_statuses == ["NOT_EVALUATED", "FAILED"]
+        assert result.per_invocation_scores == [None, 0.0]
+        # Legacy span_id anchor stays None for multi-turn groups; identity is
+        # carried by turn_refs now.
+        assert result.span_id is None
