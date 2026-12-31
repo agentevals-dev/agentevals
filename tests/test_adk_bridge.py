@@ -20,6 +20,7 @@ def _call(definitions, agent_name=None):
     "result,expected",
     [
         (None, {"error": "Tool execution failed"}),
+        ({}, {"error": "Tool execution failed"}),
         (False, {"error": "Tool execution failed", "output": False}),
         ([], {"error": "Tool execution failed", "output": []}),
         ({"items": []}, {"error": "Tool execution failed", "output": {"items": []}}),
@@ -39,7 +40,7 @@ def test_judge_preserves_failed_tool_output_without_mutating_trace(result, expec
     assert turn.model_dump() == before
 
 
-@pytest.mark.parametrize("generic", ["_OTHER", "TOOL_ERROR"])
+@pytest.mark.parametrize("generic", ["_OTHER", "TOOL_ERROR", "MCP_TOOL_ERROR"])
 def test_only_specific_error_types_reach_judges(generic):
     turn = Turn(
         ref=REF,

@@ -324,6 +324,24 @@ async def test_every_prebuilt_metric_receives_invocation_events(monkeypatch, met
         assert inv.app_details is not None
 
 
+@pytest.mark.parametrize(
+    "metric_name", ["multi_turn_task_success_v1", "multi_turn_trajectory_quality_v1", "multi_turn_tool_use_quality_v1"]
+)
+async def test_vertex_multi_turn_metrics_receive_failed_tool_output(monkeypatch, metric_name):
+    recorder = _RecordingEvaluator()
+    monkeypatch.setattr(builtin_metrics, "get_evaluator", lambda _metric: recorder)
+    conversation = _conversation(
+        agent(span_id="a1"),
+        chat(parent="a1"),
+        _tool("lookup", **{"error.type": "timeout", "gen_ai.tool.call.result": "partial data"}),
+    )
+
+    await evaluate_custom_evaluator(BuiltinMetricDef(name=metric_name), conversation, None)
+
+    (response,) = get_all_tool_responses(recorder.actual[0].intermediate_data)
+    assert response.response == {"error": "Tool execution failed: timeout", "output": "partial data"}
+
+
 async def test_evaluator_is_resolved_off_the_event_loop(monkeypatch):
     threads = []
     recorder = _RecordingEvaluator()

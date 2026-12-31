@@ -373,7 +373,7 @@ async def evaluate_custom_evaluator(
             model_call_events,
             to_adk_invocations,
         )
-        from .builtin_metrics import NO_CONTENT_REASON, evaluate_builtin_metric
+        from .builtin_metrics import METRICS_NEEDING_GCP, NO_CONTENT_REASON, evaluate_builtin_metric
 
         if _content_missing(evaluator_def.name, actual):
             return MetricResult(
@@ -382,7 +382,9 @@ async def evaluate_custom_evaluator(
                 details={"reason": NO_CONTENT_REASON},
             )
 
-        actual_invocations = to_adk_invocations(actual.turns, for_judge=evaluator_def.name in METRICS_NEEDING_LLM)
+        actual_invocations = to_adk_invocations(
+            actual.turns, for_judge=evaluator_def.name in METRICS_NEEDING_LLM | METRICS_NEEDING_GCP
+        )
         model_calls = [model_call_events(t) for t in actual.turns]
         golden = expected_invocations(expected)
         alignment: dict[str, int] = {}

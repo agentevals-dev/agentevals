@@ -111,10 +111,10 @@ def _tool_response(tool: ToolCall, *, for_judge: bool) -> dict[str, Any] | None:
         return result
     message = "Tool execution failed"
     error_type = (tool.error_type or "").strip()
-    if error_type and error_type.upper() not in {"_OTHER", "TOOL_ERROR"}:
+    if error_type and error_type.upper() not in {"_OTHER", "TOOL_ERROR", "MCP_TOOL_ERROR"}:
         message += f": {error_type}"
     failure = {"error": message}
-    if result is None:
+    if result is None or result == {}:
         return failure
     if isinstance(result, dict) and "output" in result and "error" not in result:
         return failure | result
