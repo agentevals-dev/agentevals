@@ -1,5 +1,5 @@
-import type { Trace, Span, Invocation, ParsedTraceFile, SpanEditMapping, SpanLocationRef } from './types';
-import { USER_ROLES, ASSISTANT_ROLES } from './trace-helpers';
+import type { Invocation, ParsedTraceFile, SpanEditMapping, SpanLocationRef } from './types';
+import { USER_ROLES, ASSISTANT_ROLES } from './trace-helpers.ts';
 
 interface RawAttr {
   key: string;
@@ -32,6 +32,18 @@ interface RawOtlp {
 const ADK_REQUEST_KEY = 'gcp.vertex.agent.llm_request';
 const ADK_RESPONSE_KEY = 'gcp.vertex.agent.llm_response';
 
+/** Match otel.decode.normalize_id for lookup only. Keep IDs in the original file untouched. */
+function spanIndexKey(id: string): string {
+  // An eight-byte span ID encodes to eleven Base64 characters and one padding character.
+  if (/^[A-Za-z0-9+/]{11}=$/.test(id)) {
+    const bytes = atob(id);
+    if (bytes !== '\0'.repeat(8)) {
+      return Array.from(bytes, c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+    }
+  }
+  return id.trim().toLowerCase();
+}
+
 /**
  * Parse a trace file so its message attributes can be patched in place.
  *
@@ -49,14 +61,18 @@ export function parseTraceFileForEditing(content: string, fileName: string): Par
   if (jaeger && typeof jaeger === 'object' && !Array.isArray(jaeger) && Array.isArray(jaeger.data)) {
     for (const trace of jaeger.data) {
       for (const span of trace.spans || []) {
-        if (span.spanID) spanIndex.set(span.spanID, { raw: span });
+        if (typeof span.spanID === 'string') spanIndex.set(spanIndexKey(span.spanID), { raw: span });
       }
     }
     return { format: 'jaeger', fileName, rawData: whole, spanIndex };
   }
 
   if (whole !== undefined) {
-    indexOtlp(whole as RawOtlp, spanIndex);
+    if (Array.isArray(whole)) {
+      whole.forEach(span => indexOtlp(span, spanIndex));
+    } else {
+      indexOtlp(whole as RawOtlp, spanIndex);
+    }
     return { format: 'otlp-json', fileName, rawData: whole, spanIndex };
   }
 
@@ -80,12 +96,12 @@ function indexOtlp(value: RawOtlp | null, spanIndex: Map<string, SpanLocationRef
     for (const rs of resources) {
       for (const ss of rs.scopeSpans || rs.instrumentationLibrarySpans || []) {
         for (const span of ss.spans || []) {
-          if (span.spanId) spanIndex.set(span.spanId, { raw: span });
+          if (typeof span.spanId === 'string') spanIndex.set(spanIndexKey(span.spanId), { raw: span });
         }
       }
     }
-  } else if (value.spanId) {
-    spanIndex.set(value.spanId, { raw: value });
+  } else if (typeof value.spanId === 'string') {
+    spanIndex.set(spanIndexKey(value.spanId), { raw: value });
   }
 }
 
@@ -96,67 +112,6 @@ const MESSAGE_KEYS = {
 const INDEXED_PREFIX = { user: 'gen_ai.prompt.', response: 'gen_ai.completion.' };
 
 type Field = 'user' | 'response';
-
-function isModelCall(span: Span): boolean {
-  return (
-    !!span.tags[ADK_REQUEST_KEY] ||
-    !!span.tags[ADK_RESPONSE_KEY] ||
-    [...MESSAGE_KEYS.user, ...MESSAGE_KEYS.response].some(key => !!span.tags[key]) ||
-    span.tags['gen_ai.prompt.0.content'] !== undefined ||
-    span.tags['gen_ai.completion.0.content'] !== undefined
-  );
-}
-
-/** Messages on the span itself win over its model calls, as in the backend. */
-function carries(span: Span, field: Field): boolean {
-  return span.tags[MESSAGE_KEYS[field][0]] !== undefined;
-}
-
-/**
- * Edit targets for every span that can anchor a turn, keyed by span id (the ``invocationId``
- * the backend reports). A span's target is the first and last innermost model call in its
- * subtree: like the backend, a wrapper call defers to the provider call inside it, so agent,
- * workflow and bare root anchors all edit the content the backend reads.
- */
-export function buildEditMappings(traces: Trace[]): SpanEditMapping[] {
-  const mappings: SpanEditMapping[] = [];
-
-  for (const trace of traces) {
-    const range = new Map<string, { first: Span; last: Span }>();
-    const order: Span[] = [];
-    const stack: Span[] = [...trace.rootSpans];
-    while (stack.length > 0) {
-      const span = stack.pop()!;
-      order.push(span);
-      stack.push(...span.children);
-    }
-    for (let i = order.length - 1; i >= 0; i--) {
-      const span = order[i];
-      let first: Span | undefined;
-      let last: Span | undefined;
-      for (const child of span.children) {
-        const r = range.get(child.spanId);
-        if (!r) continue;
-        if (!first || r.first.startTime < first.startTime) first = r.first;
-        if (!last || r.last.startTime > last.startTime) last = r.last;
-      }
-      if (!first && isModelCall(span)) first = last = span;
-      if (first && last) range.set(span.spanId, { first, last });
-    }
-
-    const byId = new Map(order.map(span => [span.spanId, span]));
-    for (const [spanId, { first, last }] of range) {
-      const anchor = byId.get(spanId)!;
-      mappings.push({
-        invocationId: spanId,
-        userInputSpanId: carries(anchor, 'user') ? spanId : first.spanId,
-        finalResponseSpanId: carries(anchor, 'response') ? spanId : last.spanId,
-      });
-    }
-  }
-
-  return mappings;
-}
 
 export function applyEditsAndSerialize(
   parsedFile: ParsedTraceFile,
@@ -172,10 +127,10 @@ export function applyEditsAndSerialize(
     const userText = inv.userContent?.parts?.[0]?.text;
     const responseText = inv.finalResponse?.parts?.[0]?.text;
 
-    if (userText !== undefined) {
+    if (userText !== undefined && mapping.userInputSpanId) {
       patchSpan(parsedFile, mapping.userInputSpanId, 'user', userText);
     }
-    if (responseText !== undefined) {
+    if (responseText !== undefined && mapping.finalResponseSpanId) {
       patchSpan(parsedFile, mapping.finalResponseSpanId, 'response', responseText);
     }
   }

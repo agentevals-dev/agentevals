@@ -60,6 +60,7 @@ from .models import (
     EvaluateJsonRequest,
     HealthData,
     MetricInfo,
+    SpanEditMapping,
     SSEDoneEvent,
     SSEErrorEvent,
     SSEPerformanceMetricsEvent,
@@ -451,6 +452,14 @@ async def convert_trace_files(
                     trace_id=first.trace_id,
                     trace_ids=[t.trace_id for t in members],
                     invocations=invocations,
+                    edit_mappings=[
+                        SpanEditMapping(
+                            invocation_id=turn.ref.span_id,
+                            user_input_span_id=turn.user_input_span_id,
+                            final_response_span_id=turn.final_response_span_id,
+                        )
+                        for turn in conversation.turns
+                    ],
                     warnings=warnings,
                     metadata=meta,
                 )

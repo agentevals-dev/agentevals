@@ -6,9 +6,8 @@ import { useTraceContext } from '../../context/TraceContext';
 import { InvocationEditor } from '../builder/InvocationEditor';
 import { RawJsonPreview } from './RawJsonPreview';
 import { readFileAsText } from '../../lib/utils';
-import { loadTraces } from '../../lib/trace-loader';
 import { convertTraces } from '../../api/client';
-import { parseTraceFileForEditing, buildEditMappings, applyEditsAndSerialize } from '../../lib/trace-patcher';
+import { parseTraceFileForEditing, applyEditsAndSerialize } from '../../lib/trace-patcher';
 import type { Invocation, ParsedTraceFile, SpanEditMapping } from '../../lib/types';
 
 interface TraceEditorDrawerProps {
@@ -47,15 +46,11 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
     if (!open) return;
 
     Promise.all([
-      readFileAsText(file).then(async (content) => {
-        const parsed = parseTraceFileForEditing(content, file.name);
-        setParsedFile(parsed);
-
-        const traces = await loadTraces(content);
-        const mappings = buildEditMappings(traces);
-        setEditMappings(mappings);
+      readFileAsText(file).then((content) => {
+        setParsedFile(parseTraceFileForEditing(content, file.name));
       }),
       convertTraces([file]).then((response) => {
+        setEditMappings(response.traces.flatMap(t => t.editMappings));
         const groups: TraceGroup[] = response.traces
           .filter(t => t.invocations.length > 0)
           .map(t => ({ traceId: t.traceId, invocations: t.invocations }));
