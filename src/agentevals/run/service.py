@@ -104,10 +104,9 @@ class RunService:
         row plus Result rows, under ``run_id`` when given.
 
         Builds an ``uploaded`` :class:`TraceTarget` from the request metadata,
-        creates a queued run, persists results, then transitions the run to
-        a terminal status. Two writes (create + update_status), but the
-        public :class:`RunRepository` API stays clean of executor-only
-        schema knowledge.
+        inserts the run directly in its terminal status (``SUCCEEDED`` or
+        ``FAILED``) so async workers can never claim it, and persists the
+        result rows.
 
         Raises :class:`RunIdTaken`, writing nothing, when another run holds
         ``run_id``.
@@ -127,13 +126,21 @@ class RunService:
         )
 
         run_id = run_id or uuid4()
+        now = datetime.now(timezone.utc)
+        summary = summarize_run_result(run_result)
+        error = "; ".join(run_result.errors[:3]) if run_result.errors else None
+        status = RunStatus.FAILED if run_result.errors else RunStatus.SUCCEEDED
         run = Run(
             run_id=run_id,
-            status=RunStatus.QUEUED,
+            status=status,
             spec=spec,
             attempt=1,
             worker_id="sync:/api/evaluate",
-            started_at=datetime.now(timezone.utc),
+            error=error,
+            summary=summary,
+            created_at=now,
+            started_at=now,
+            finished_at=now,
         )
         # create() inserts only when the id is free and otherwise returns the run holding it, which
         # never shares this start time.
@@ -143,15 +150,4 @@ class RunService:
 
         results = build_results(run_id, params, run_result)
         await self._results.upsert_many(run_id, results)
-
-        summary = summarize_run_result(run_result)
-        if run_result.errors:
-            error = "; ".join(run_result.errors[:3])
-            await self._runs.update_status(run_id, RunStatus.FAILED, error=error, summary=summary)
-            run.status = RunStatus.FAILED
-            run.error = error
-        else:
-            await self._runs.update_status(run_id, RunStatus.SUCCEEDED, summary=summary)
-            run.status = RunStatus.SUCCEEDED
-        run.summary = summary
-        return run
+        return persisted

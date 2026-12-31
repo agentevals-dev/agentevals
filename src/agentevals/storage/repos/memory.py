@@ -85,7 +85,11 @@ class MemoryRunRepository:
     async def claim_next(self, *, worker_id: str, lease: timedelta, max_attempts: int) -> Run | None:
         now = datetime.now(timezone.utc)
         async with self._lock:
-            candidates = [r for r in self._runs.values() if r.status == RunStatus.QUEUED and r.attempt < max_attempts]
+            candidates = [
+                r
+                for r in self._runs.values()
+                if r.status == RunStatus.QUEUED and r.attempt < max_attempts and r.spec.target.kind != "uploaded"
+            ]
             candidates.sort(key=lambda r: r.created_at)
             if not candidates:
                 return None

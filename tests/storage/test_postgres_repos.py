@@ -165,3 +165,18 @@ class TestRecordedEvaluations:
             await self._record(repos, run_id)
         assert await repos.runs.get(run_id) == before
         assert await repos.results.list_by_run(run_id) == []
+
+    async def test_uploaded_runs_are_never_claimed(self, db):
+        repos, _ = db
+        uploaded = Run(
+            run_id=uuid4(),
+            status=RunStatus.QUEUED,
+            spec=RunSpec(target=TraceTarget(kind="uploaded", trace_count=1)),
+        )
+        await repos.runs.create(uploaded)
+        inline_id = await _queued(repos)
+
+        claimed = await _claim(repos)
+        assert claimed is not None
+        assert claimed.run_id == inline_id
+        assert await _claim(repos) is None

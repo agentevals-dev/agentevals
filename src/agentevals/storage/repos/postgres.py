@@ -163,8 +163,7 @@ class PostgresRunRepository:
         the :class:`Run` model and stay NULL on insert. The
         ``run_running_has_worker`` CHECK is implicitly satisfied because
         every caller of ``create()`` passes a non-running status (``submit``
-        passes QUEUED; ``record_eval_run`` passes QUEUED before transitioning
-        to terminal via ``update_status``)."""
+        passes QUEUED; ``record_eval_run`` passes SUCCEEDED or FAILED)."""
         spec_json = run.spec.model_dump_json(by_alias=False)
         summary_json = json.dumps(run.summary) if run.summary is not None else None
         row = await self._pool.fetchrow(
@@ -258,6 +257,7 @@ class PostgresRunRepository:
                        SELECT run_id FROM {self._t}
                         WHERE attempt < $3
                           AND cancel_requested = FALSE
+                          AND spec->'target'->>'kind' IS DISTINCT FROM 'uploaded'
                           AND (status = 'queued'
                                OR (status = 'running' AND lease_expires_at < now()))
                         ORDER BY created_at

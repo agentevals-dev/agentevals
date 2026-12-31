@@ -185,3 +185,83 @@ class TestRecordEvalRun:
         assert fetched.started_at is not None
         assert fetched.finished_at is not None
         assert fetched.summary is not None
+
+    @pytest.mark.parametrize("order", ["control", "worker_first", "worker_last"])
+    async def test_worker_never_claims_synchronous_eval_run(self, service, order):
+        """Regression for #355: record_eval_run must insert directly in terminal
+        status so an async worker polling concurrently cannot claim it and
+        corrupt attempt count, status, or error."""
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from agentevals.run.worker import AsyncRunWorker
+        from agentevals.storage.config import StorageSettings
+        from agentevals.storage.models import ResultStatus
+
+        svc, repos = service
+        settings = StorageSettings()
+        worker = AsyncRunWorker(runs=repos.runs, results=repos.results, settings=settings)
+        orig_upsert = repos.results.upsert_many
+        claimed_job = None
+        seen_during_upsert = None
+
+        async def interleave(run_id, rows):
+            nonlocal claimed_job, seen_during_upsert
+            seen_during_upsert = await repos.runs.get(run_id)
+            if order != "control":
+                claimed_job = await repos.runs.claim_next(
+                    worker_id="worker-1",
+                    lease=timedelta(seconds=settings.lease_s),
+                    max_attempts=settings.max_run_attempts,
+                )
+                if claimed_job and order == "worker_first":
+                    await worker._execute(claimed_job, "worker-1")
+            await orig_upsert(run_id, rows)
+
+        with patch.object(repos.results, "upsert_many", interleave):
+            run = await self._record(svc)
+
+        if claimed_job and order == "worker_last":
+            await worker._execute(claimed_job, "worker-1")
+
+        assert seen_during_upsert is not None
+        assert seen_during_upsert.status == RunStatus.SUCCEEDED
+        assert claimed_job is None
+
+        saved = await svc.get(run.run_id)
+        assert saved is not None
+        assert saved.attempt == 1
+        assert saved.status == RunStatus.SUCCEEDED
+        assert saved.error is None
+        assert saved.finished_at is not None
+
+        [row] = await svc.list_results(run.run_id)
+        assert row.status == ResultStatus.PASSED
+
+    async def test_worker_never_claims_failed_synchronous_eval_run(self, service):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        svc, repos = service
+        orig_upsert = repos.results.upsert_many
+        claimed_job = None
+
+        async def interleave(run_id, rows):
+            nonlocal claimed_job
+            claimed_job = await repos.runs.claim_next(
+                worker_id="worker-1",
+                lease=timedelta(seconds=30),
+                max_attempts=3,
+            )
+            await orig_upsert(run_id, rows)
+
+        with patch.object(repos.results, "upsert_many", interleave):
+            run = await self._record(svc, run_result=self._run_result(errors=["eval failed"]))
+
+        assert claimed_job is None
+        saved = await svc.get(run.run_id)
+        assert saved is not None
+        assert saved.attempt == 1
+        assert saved.status == RunStatus.FAILED
+        assert saved.error == "eval failed"
+        assert saved.finished_at is not None

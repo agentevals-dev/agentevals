@@ -97,6 +97,27 @@ class TestRunRepository:
         none_claimed = await repos.runs.claim_next(worker_id="w1", lease=timedelta(seconds=30), max_attempts=3)
         assert none_claimed is None
 
+    async def test_claim_next_skips_uploaded_targets(self, repos):
+        uploaded = Run(
+            run_id=uuid4(),
+            status=RunStatus.QUEUED,
+            spec=RunSpec(approach="trace_replay", target=TraceTarget(kind="uploaded", trace_count=1)),
+        )
+        inline = _make_run()
+        await repos.runs.create(uploaded)
+        await repos.runs.create(inline)
+
+        first = await repos.runs.claim_next(worker_id="w1", lease=timedelta(seconds=30), max_attempts=3)
+        assert first is not None
+        assert first.run_id == inline.run_id
+
+        second = await repos.runs.claim_next(worker_id="w1", lease=timedelta(seconds=30), max_attempts=3)
+        assert second is None
+
+        uploaded_after = await repos.runs.get(uploaded.run_id)
+        assert uploaded_after is not None
+        assert uploaded_after.attempt == 0
+
     async def test_heartbeat_returns_false_for_unknown_run(self, repos):
         alive = await repos.runs.heartbeat(uuid4(), "w1", timedelta(seconds=30))
         assert alive is False
