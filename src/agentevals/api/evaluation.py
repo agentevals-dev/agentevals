@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import gzip
-import hashlib
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
@@ -27,7 +25,6 @@ from ..resolvers import reset_resolved_credentials, resolve_credential_refs, set
 from ..run.service import RunIdTaken, RunService
 from ..runner import RunResult, TraceResult, evaluation_groups, run_evaluation_from_traces
 from ..storage.models import RunAnnotation
-from ..storage.repos import AnnotationRepository
 from ..trace_metrics import extract_performance_metrics, extract_trace_metadata
 from .run_labels import labels_of_results
 

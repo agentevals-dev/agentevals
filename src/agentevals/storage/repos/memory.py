@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
-from . import AnnotationConflict, AnnotationStorageFull, Repos, ResultRepository, RunRepository, SessionRepository
+from . import AnnotationConflict, AnnotationStorageFull, Repos
 
 if TYPE_CHECKING:
     from ...streaming.session import TraceSession

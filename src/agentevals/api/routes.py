@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
-import hashlib
 import json
 import logging
 import os
@@ -13,9 +11,8 @@ import shutil
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -25,7 +22,7 @@ from agentevals import __version__
 
 from ..adk_bridge import invocation_to_dict, to_adk_invocations
 from ..builtin_metrics import metric_catalog
-from ..config import EvalParams, EvalRunConfig
+from ..config import EvalRunConfig
 from ..genai.extract import extract_conversation
 from ..genai.grouping import conversation_key
 from ..loader import load_traces
