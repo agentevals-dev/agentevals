@@ -426,11 +426,14 @@ def result_to_pb(result: Result) -> runs_pb2.Result:
         evaluator_name=result.evaluator_name,
         evaluator_type=EVALUATOR_TYPE[result.evaluator_type],
         status=RESULT_STATUS[result.status],
-        per_invocation=_invocations(result.per_invocation_scores, []),
+        per_invocation=_invocations(result.per_invocation_scores, result.per_invocation_statuses),
         trace_id=result.trace_id or "",
         span_id=result.span_id or "",
         error_text=result.error_text or "",
         created_at=_timestamp(result.created_at),
+        eval_case_id=result.eval_case_id or "",
+        eval_case_match=result.eval_case_match or "",
+        turn_refs=[evaluation_pb2.TurnRef(**ref.model_dump()) for ref in result.turn_refs],
     )
     if _finite(result.score) is not None:
         out.score = result.score

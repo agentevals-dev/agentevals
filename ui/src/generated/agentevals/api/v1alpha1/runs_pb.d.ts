@@ -5,7 +5,7 @@
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import type { JsonObject, Message } from "@bufbuild/protobuf";
 import type { OtlpTelemetry, PageRequest, PageResponse, TraceDocument, TraceFormat } from "./common_pb";
-import type { EvalParams, InvocationResult } from "./evaluation_pb";
+import type { EvalParams, InvocationResult, TurnRef } from "./evaluation_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 
 /**
@@ -310,7 +310,9 @@ export declare type Result = Message<"agentevals.api.v1alpha1.Result"> & {
   score?: number | undefined;
 
   /**
-   * One entry per turn, in turn order; status is not recorded.
+   * One entry per turn, in turn order. Both score and status are recorded; a
+   * turn that was not evaluated has EVAL_STATUS_NOT_EVALUATED, and older records
+   * written before statuses were persisted read as EVAL_STATUS_UNSPECIFIED.
    *
    * @generated from field: repeated agentevals.api.v1alpha1.InvocationResult per_invocation = 9;
    */
@@ -350,6 +352,29 @@ export declare type Result = Message<"agentevals.api.v1alpha1.Result"> & {
    * @generated from field: google.protobuf.Timestamp created_at = 16;
    */
   createdAt?: Timestamp | undefined;
+
+  /**
+   * The matched eval set case. Distinct from eval_set_item_id, which is the
+   * evaluation group key. Empty on older records and when no case matched.
+   *
+   * @generated from field: string eval_case_id = 17;
+   */
+  evalCaseId: string;
+
+  /**
+   * How the case was matched (for example "user_text"). Empty when unknown.
+   *
+   * @generated from field: string eval_case_match = 18;
+   */
+  evalCaseMatch: string;
+
+  /**
+   * The judged turns, in order. Parallel index to per_invocation when both are
+   * populated. Empty on older records.
+   *
+   * @generated from field: repeated agentevals.api.v1alpha1.TurnRef turn_refs = 19;
+   */
+  turnRefs: TurnRef[];
 };
 
 /**
