@@ -73,6 +73,10 @@ class AnnotationStorageFull(RuntimeError):
     """The in-memory backend has no room for another session copy."""
 
 
+class CaptureConflict(RuntimeError):
+    """The queue already holds a different version of the session or trace."""
+
+
 class AnnotationConflict(RuntimeError):
     """Someone saved the item's annotation after the version the writer read. ``item`` is the newer one."""
 
@@ -88,7 +92,8 @@ class AnnotationRepository(Protocol):
 
     async def delete_queue(self, queue_id: UUID) -> bool: ...
     async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
-        """Insert the item. If the queue already holds its session id or primary trace id, returns that item unchanged.
+        """Insert the item. Return the existing item for an identical capture. Raise CaptureConflict if the
+        session id or primary trace id belongs to a different capture.
         ``None`` when the queue does not exist."""
 
     async def list_items(
@@ -107,9 +112,8 @@ class AnnotationRepository(Protocol):
         :class:`AnnotationConflict`. ``None`` when the item does not exist."""
 
     async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool: ...
-    async def list_annotations(self, queue_id: UUID, item_ids: list[UUID] | None = None) -> list[RunAnnotation]:
-        """The queue's annotated items, keyed by primary trace id, limited to ``item_ids`` when given.
-        Empty when the queue does not exist."""
+    async def snapshot_annotations(self, queue_id: UUID, item_ids: set[UUID]) -> list[tuple[RunAnnotation, bytes]]:
+        """Selected labels in queue order and their exported documents' SHA-256 digests, from one snapshot."""
 
     async def add_run_annotations(self, run_id: UUID, annotations: list[RunAnnotation]) -> int:
         """Save annotations for the run, skipping (trace id, session id) pairs it already holds. Returns how many were saved."""

@@ -55,6 +55,7 @@ from .evaluation import (
     stream_evaluation,
 )
 from .models import (
+    MAX_DOCUMENT_BYTES,
     ApiKeyStatus,
     ConfigData,
     ConvertTracesData,
@@ -191,7 +192,7 @@ def _credential_refs_form(raw: str | None) -> dict[str, dict[str, Any]] | None:
 
 async def _save_upload(upload: UploadFile, path: str, what: str) -> None:
     content = await upload.read()
-    if len(content) > _MAX_UPLOAD_BYTES:
+    if len(content) > MAX_DOCUMENT_BYTES:
         raise HTTPException(status_code=400, detail=f"{what} exceeds 10MB limit")
     with open(path, "wb") as f:  # noqa: ASYNC230
         f.write(content)
@@ -293,7 +294,6 @@ def _event_stream(events: AsyncIterator[str]) -> StreamingResponse:
 router = APIRouter()
 
 _MAX_JSON_BODY_BYTES = 50 * 1024 * 1024  # 50 MB (multipart endpoints allow 10 MB per file)
-_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
 @router.get("/health", response_model=StandardResponse[HealthData])
@@ -406,7 +406,7 @@ async def convert_trace_files(
             with open(trace_path, "wb") as f:  # noqa: ASYNC230
                 content = await trace_file.read()
 
-                if len(content) > 10 * 1024 * 1024:
+                if len(content) > MAX_DOCUMENT_BYTES:
                     raise HTTPException(
                         status_code=400,
                         detail=f"File {original} exceeds 10MB limit",
@@ -534,6 +534,16 @@ async def evaluate_traces(
         shutil.rmtree(temp_dir)
 
 
+def _separate_reference(evaluation: Evaluation, reference: list[Trace]) -> bool:
+    # A resume link can join differently named sessions across uploaded files.
+    # The reference file must form one group of its own, keyed as it is in the dashboard.
+    groups = evaluation_groups(evaluation.traces, evaluation.params.group_by, evaluation.eval_set)
+    for _, members in groups:
+        if members[0].trace_id == evaluation.golden_trace_id:
+            return len(members) == len(reference) and {t.trace_id for t in members} == {t.trace_id for t in reference}
+    return False
+
+
 @router.post("/evaluate/stream")
 async def evaluate_traces_stream(
     request: Request,
@@ -543,11 +553,13 @@ async def evaluate_traces_stream(
     credential_refs: str | None = Form(None),
     annotation_queue_id: str | None = Form(None),
     annotation_item_ids: str | None = Form(None),
+    golden_trace_id: str | None = Form(None),
 ):
     """Evaluate traces with real-time progress via SSE.
 
     With ``annotation_queue_id``, the recorded run keeps that queue's annotations of the evaluated sessions,
-    as they were when the evaluation started.
+    as they were when the evaluation started. The optional ``golden_trace_id`` identifies the reference
+    returned for charts and excluded from the recorded scores and labels.
     """
     temp_dir = tempfile.mkdtemp()
     upload_filenames = [tf.filename for tf in trace_files if tf.filename]
@@ -572,10 +584,14 @@ async def evaluate_traces_stream(
                 yield _sse_error(exc.detail)
                 return
             traces = []
+            reference = []
             load_errors: list[str] = []
             for path in trace_paths:
                 try:
-                    traces.extend(load_traces(path, format=eval_config.trace_format))
+                    loaded = load_traces(path, format=eval_config.trace_format)
+                    if golden_trace_id and any(t.trace_id == golden_trace_id for t in loaded):
+                        reference = loaded
+                    traces.extend(loaded)
                 except Exception as exc:
                     load_errors.append(f"Failed to load trace file '{os.path.basename(path)}': {exc}")
             annotations = None
@@ -600,7 +616,11 @@ async def evaluate_traces_stream(
                 trace_format=eval_config.trace_format,
                 upload_filenames=upload_filenames,
                 annotations=annotations,
+                golden_trace_id=golden_trace_id,
             )
+            if golden_trace_id and not _separate_reference(evaluation, reference):
+                yield _sse_error("The golden session must be a separate conversation. Choose another reference.")
+                return
             async for frame in _sse_evaluation(evaluation, request):
                 yield frame
         finally:

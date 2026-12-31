@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useMemo, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { TraceContext } from './TraceContext';
 import type { TraceState } from './TraceContext';
@@ -22,6 +22,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     trajectoryMatchType: 'EXACT',
     traceMetadata: new Map(),
     isLoadingMetadata: false,
+    metadataError: null,
     apiKeyStatus: null,
     isEvaluating: false,
     progressMessage: '',
@@ -36,11 +37,30 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     version: null,
     streamingSessions: new Map(),
     annotationQueues: [],
+    queuesLoaded: false,
+    queuesError: null,
     currentAnnotationQueueId: null,
     annotationSource: null,
     builderEvalSet: null,
     builderSelectedTraceIds: [],
   });
+
+  const leaveGuard = useRef<(() => boolean) | null>(null);
+  // Queue lists load from several places; only the newest request may set the state.
+  const queueRequest = useRef(0);
+  const conversionRequest = useRef(0);
+  const loadQueues = useCallback(async () => {
+    const request = ++queueRequest.current;
+    try {
+      const annotationQueues = await listAnnotationQueues();
+      if (request !== queueRequest.current) return;
+      setState(prev => ({ ...prev, annotationQueues, queuesLoaded: true, queuesError: null }));
+    } catch (error) {
+      if (request !== queueRequest.current) return;
+      const reason = error instanceof Error ? error.message : 'Unknown error';
+      setState(prev => ({ ...prev, queuesError: `Failed to load queues: ${reason}` }));
+    }
+  }, []);
 
   useEffect(() => {
     getConfig()
@@ -49,19 +69,9 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     healthCheck()
       .then((data) => setState((prev) => ({ ...prev, version: data.version ?? null })))
       .catch(() => {});
-    loadQueues().catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void loadQueues();
+  }, [loadQueues]);
 
-  const leaveGuard = useRef<(() => boolean) | null>(null);
-  // Queue lists load from several places; only the newest request may set the state.
-  const queueRequest = useRef(0);
-  const conversionRequest = useRef(0);
-  const loadQueues = async () => {
-    const request = ++queueRequest.current;
-    const annotationQueues = await listAnnotationQueues();
-    if (request === queueRequest.current) setState((prev) => ({ ...prev, annotationQueues }));
-  };
   const actions = useMemo(
     () => ({
       setTraceFiles: async (files: File[], source?: AnnotationSource) => {
@@ -70,6 +80,8 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
         setState((prev) => ({
           ...prev,
           traceFiles: files,
+          traceMetadata: new Map(),
+          metadataError: null,
           isLoadingMetadata: true,
           annotationSource: source ?? null,
         }));
@@ -97,7 +109,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           setState((prev) => ({
             ...prev,
             isLoadingMetadata: false,
-            errors: [error instanceof Error ? error.message : 'Failed to convert trace files'],
+            metadataError: error instanceof Error ? error.message : 'Failed to convert trace files',
           }));
         }
       },
@@ -281,6 +293,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
               }));
             },
             source,
+            state.goldenTraceId,
           );
         } catch (error) {
           setState((prev) => ({
@@ -390,7 +403,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           };
         }),
     }),
-    [state.traceFiles, state.traceMetadata, state.evalSetFile, state.selectedEvaluatorNames, state.judgeModel, state.threshold, state.trajectoryMatchType, state.annotationSource]
+    [loadQueues, state.traceFiles, state.traceMetadata, state.evalSetFile, state.selectedEvaluatorNames, state.judgeModel, state.threshold, state.trajectoryMatchType, state.annotationSource, state.goldenTraceId]
   );
 
   return (

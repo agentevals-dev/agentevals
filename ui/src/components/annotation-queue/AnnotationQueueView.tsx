@@ -26,8 +26,8 @@ const MAX_EVALUATED_SESSIONS = 999;
 
 export function AnnotationQueueView() {
   const { state, actions } = useTraceContext();
-  const { annotationQueues, currentAnnotationQueueId } = state;
-  const { refreshAnnotationQueues } = actions;
+  const { annotationQueues, currentAnnotationQueueId, queuesLoaded, queuesError } = state;
+  const reloadQueues = actions.refreshAnnotationQueues;
 
   // The item as it was when opened, so its editor and draft outlive a refresh that drops it.
   const [openedItem, setOpenedItem] = useState<AnnotationQueueItem | null>(null);
@@ -50,21 +50,9 @@ export function AnnotationQueueView() {
     && (openedItem.queueId !== queueId || (!listedItem && !!current && !current.error));
   const goldenItem = items.find(item => item.itemId === selectedGoldenId) ?? null;
 
-  const [queuesLoaded, setQueuesLoaded] = useState(false);
-  const [queuesError, setQueuesError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const queueIdRef = useRef(queueId);
   useEffect(() => { queueIdRef.current = queueId; }, [queueId]);
-
-  const onQueuesLoaded = () => {
-    setQueuesLoaded(true);
-    setQueuesError(null);
-  };
-  const onQueuesFailed = (error: unknown) => {
-    setQueuesError(`Failed to load queues: ${errorText(error)}`);
-    message.error(`Failed to load queues: ${errorText(error)}`);
-  };
-  const reloadQueues = () => refreshAnnotationQueues().then(onQueuesLoaded, onQueuesFailed);
 
   // After a failed change, show what the server holds now: someone else may have deleted it.
   const resync = async () => {
@@ -73,9 +61,8 @@ export function AnnotationQueueView() {
   };
 
   useEffect(() => {
-    refreshAnnotationQueues().then(onQueuesLoaded, onQueuesFailed);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void reloadQueues();
+  }, [reloadQueues]);
 
   const dirtyRef = useRef(false);
   const setDirty = useCallback((dirty: boolean) => { dirtyRef.current = dirty; }, []);
@@ -227,6 +214,7 @@ export function AnnotationQueueView() {
       dirtyRef.current = false;
       actions.setEvaluationOrigin('annotation-queue');
       actions.setEvalSet(evalSetFile);
+      actions.setGoldenTraceId(goldenItem.primaryTraceId);
       const loading = actions.setTraceFiles(traceFiles, { queueId, itemIds: completedItems.map((item) => item.itemId) });
       actions.setCurrentView('upload');
       await loading;
@@ -464,7 +452,7 @@ export function AnnotationQueueView() {
             </button>
           </div>
         ) : (
-          <div style={{ padding: '0 48px 24px' }}>
+          <div style={{ height: '100%', overflowY: 'auto', padding: '0 48px 24px' }}>
             {!current ? (
               <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Loading sessions...</p>
             ) : current.error ? (

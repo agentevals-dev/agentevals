@@ -113,6 +113,12 @@ class RunResult(BaseModel):
     performance_metrics: dict[str, Any] | None = None
     run_id: str | None = None
 
+    def without_reference(self, trace_id: str) -> RunResult:
+        candidates = [r for r in self.trace_results if r.trace_id != trace_id]
+        return self.model_copy(
+            update={"trace_results": candidates, "performance_metrics": _aggregate_performance(candidates)}
+        )
+
 
 def evaluation_groups(
     traces: list[Trace], group_by: str, eval_set: EvalSet | None = None

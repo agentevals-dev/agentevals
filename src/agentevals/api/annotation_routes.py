@@ -8,48 +8,34 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
-from typing import Annotated, Any
-from uuid import UUID, uuid4
+from datetime import datetime
+from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from google.protobuf import json_format
-from pydantic import AwareDatetime, Field, StringConstraints
+from pydantic import AwareDatetime
 
 from ..genai.extract import extract_conversation
 from ..loader.auto import load_traces_from_obj
-from ..storage.models import Annotation, AnnotationLabel, AnnotationQueue, AnnotationQueueItem
+from ..storage.models import Annotation, AnnotationQueue, AnnotationQueueItem
 from ..storage.repos import AnnotationConflict, AnnotationRepository, AnnotationStorageFull
 from ..streaming.manager import LiveManager
 from .dependencies import require_trace_manager
 from .models import CamelModel, CreateEvalSetData, StandardResponse
-from .queue_items import ItemRefused, Refusal, add_session
+from .queue_items import AnnotateRequest, CreateQueueRequest, ItemRefused, Refusal, add_session
 from .streaming_routes import eval_set_data
 from .v1alpha1 import views_pb2
 from .views import turn_view
 
 annotation_router = APIRouter(prefix="/annotation-queues", tags=["annotations"])
 
-# Postgres TEXT cannot hold NUL.
-_NO_NUL = r"^[^\x00]*$"
-
-
-class CreateQueueRequest(CamelModel):
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=_NO_NUL)]
-
 
 class AddItemRequest(CamelModel):
     session_id: str
     # The session the client saw. Session ids are reused after eviction, trace ids are not.
     primary_trace_id: str | None = None
-
-
-class AnnotateRequest(CamelModel):
-    label: AnnotationLabel
-    comment: str = Field(default="", max_length=10_000, pattern=_NO_NUL)
-    # The ``annotatedAt`` the writer read, ``None`` for an item without an annotation.
-    replaces: AwareDatetime | None = None
 
 
 class ItemEvalSetRequest(CamelModel):
@@ -85,7 +71,7 @@ def _item_data(item: AnnotationQueueItem) -> QueueItemData:
 
 @annotation_router.post("", response_model=StandardResponse[AnnotationQueue], status_code=201)
 async def create_queue(payload: CreateQueueRequest, repo: AnnotationRepository = Depends(_repo)):
-    return StandardResponse(data=await repo.create_queue(AnnotationQueue(queue_id=uuid4(), name=payload.name)))
+    return StandardResponse(data=await repo.create_queue(payload.to_queue()))
 
 
 @annotation_router.get("", response_model=StandardResponse[list[AnnotationQueue]])
@@ -161,9 +147,8 @@ async def annotate_item(
     queue_id: UUID, item_id: UUID, payload: AnnotateRequest, repo: AnnotationRepository = Depends(_repo)
 ):
     """Set the item's annotation. Answers 409 with the newer item when someone saved after ``replaces``."""
-    annotation = Annotation(label=payload.label, comment=payload.comment, annotated_at=datetime.now(timezone.utc))
     try:
-        item = await repo.annotate(queue_id, item_id, annotation, payload.replaces)
+        item = await repo.annotate(queue_id, item_id, payload.to_annotation(), payload.replaces)
     except AnnotationStorageFull as exc:
         raise HTTPException(status_code=507, detail=str(exc)) from exc
     except AnnotationConflict as exc:

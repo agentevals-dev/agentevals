@@ -53,13 +53,11 @@ async def snapshot_labels(
     if repo is None:
         return []
     try:
+        labels = await repo.snapshot_annotations(source.queue_id, set(source.item_ids))
+        if not labels:
+            return []
         uploaded = {await asyncio.to_thread(_file_digest, p) for p in trace_paths}
-        unchanged = []
-        for item_id in dict.fromkeys(source.item_ids):
-            saved = await repo.get_capture(source.queue_id, item_id)
-            if saved is not None and hashlib.sha256(saved[1]).digest() in uploaded:
-                unchanged.append(item_id)
-        return await repo.list_annotations(source.queue_id, unchanged)
+        return [label for label, digest in labels if digest in uploaded]
     except Exception:
         logger.exception("Failed to read the annotations of queue %s; the evaluation keeps none", source.queue_id)
         return []

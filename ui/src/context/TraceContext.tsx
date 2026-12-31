@@ -19,6 +19,7 @@ export interface TraceState {
   trajectoryMatchType: string;
   traceMetadata: Map<string, TraceMetadata>;
   isLoadingMetadata: boolean;
+  metadataError: string | null;
   apiKeyStatus: ApiKeyStatus | null;
 
   // Evaluation state
@@ -43,6 +44,8 @@ export interface TraceState {
 
   // Annotation queue state
   annotationQueues: AnnotationQueue[];
+  queuesLoaded: boolean;
+  queuesError: string | null;
   currentAnnotationQueueId: string | null;
   annotationSource: AnnotationSource | null;
 

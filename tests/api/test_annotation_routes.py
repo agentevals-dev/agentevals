@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,10 +18,10 @@ from agentevals.api import queue_items, run_labels
 from agentevals.api.app import create_app
 from agentevals.api.otlp_app import create_otlp_app
 from agentevals.otel.decode import decode_json_document
-from agentevals.storage.models import Annotation
+from agentevals.storage.models import Annotation, RunAnnotation
 from agentevals.storage.repos.memory import MemoryAnnotationRepository
 from agentevals.streaming.manager import LiveManager
-from otel.builders import chat, log_record, log_request, named, request, tid, user
+from otel.builders import agent, chat, log_record, log_request, named, request, tid, user
 
 BASE = "/api/annotation-queues"
 
@@ -73,9 +75,11 @@ def test_queue_outlives_its_live_session(client, mgr, queue):
     assert client.post(f"{path}/eval-set", json={"evalSetId": "g"}).json() == live_golden
 
 
-def test_adding_a_session_again_returns_the_same_item(client, mgr, queue):
+def test_adding_a_session_again_returns_the_same_item(client, mgr, queue, monkeypatch):
     _ingest(mgr, "s", "t1")
-    first, again = _add(client, queue), _add(client, queue)
+    first = _add(client, queue)
+    monkeypatch.delattr(MemoryAnnotationRepository, "get_capture")
+    again = _add(client, queue)
     assert (first.status_code, again.status_code) == (201, 200)
     assert first.json() == again.json()
     assert first.json()["data"]["primaryTraceId"] == tid("t1")
@@ -160,7 +164,7 @@ def test_running_missing_and_large_sessions_are_refused(client, mgr, queue, monk
     assert _add(client, queue, "nope").status_code == 404
     _ingest(mgr, "s", "t2")
     assert _add(client, f"{BASE}/{uuid4()}").status_code == 404
-    monkeypatch.setattr(queue_items, "_MAX_UPLOAD_BYTES", 10)
+    monkeypatch.setattr(queue_items, "MAX_DOCUMENT_BYTES", 10)
     assert _add(client, queue).status_code == 413
 
 
@@ -333,6 +337,66 @@ def test_a_run_keeps_the_annotations_of_its_sessions(mgr, monkeypatch):
     assert client.get(f"/api/runs/{uuid4()}/annotations").status_code == 404
 
 
+@pytest.mark.parametrize("golden", ["a", "b"])
+def test_a_resumed_turn_cannot_be_scored_against_itself(client, golden):
+    initial = request([agent("a", "a1"), chat("a", parent="a1")], named("initial"))
+    resumed = request(
+        [agent("b", "b1", start=3000, end=6000, links=[("a", "a1")]), chat("b", parent="b1", start=4000, end=5000)],
+        named("resumed"),
+    )
+    files = [
+        ("trace_files", (f"{i}.json", json.dumps(doc), "application/json")) for i, doc in enumerate([initial, resumed])
+    ]
+    config = json.dumps({"evaluators": [{"name": "tool_call_count_v1", "type": "builtin"}]})
+    response = client.post("/api/evaluate/stream", files=files, data={"config": config, "golden_trace_id": tid(golden)})
+    frames = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+    assert len(frames) == 1
+    assert "separate conversation" in frames[0]["error"]
+
+
+@pytest.mark.parametrize("multi_trace", [False, True], ids=["single-trace", "multi-trace"])
+def test_golden_session_is_returned_for_charts_but_excluded_from_run_scores_and_labels(mgr, multi_trace):
+    from agentevals.run.service import RunService
+    from agentevals.storage.repos.memory import MemoryRepos
+
+    app = create_app(trace_manager=mgr, enable_streaming=True)
+    repos = MemoryRepos.create()
+    app.state.run_service = RunService(repos.runs, repos.results, app.state.annotations)
+    client = TestClient(app)
+    queue_id = client.post(BASE, json={"name": "review"}).json()["data"]["queueId"]
+    queue = f"{BASE}/{queue_id}"
+    files, ids = [], []
+    for name, trace in (("golden", "t1"), ("candidate", "t2")):
+        _ingest(mgr, name, trace)
+        if multi_trace and name == "golden":
+            _ingest(mgr, name, "t3", start=3000, end=4000)
+        ids.append(_add(client, queue, name).json()["data"]["itemId"])
+        path = f"{queue}/items/{ids[-1]}"
+        client.put(f"{path}/annotation", json={"label": "looks_correct"}).raise_for_status()
+        files.append(("trace_files", (f"{name}.json", client.get(f"{path}/trace").content, "application/json")))
+    response = client.post(
+        "/api/evaluate/stream",
+        files=files,
+        data={
+            "config": json.dumps({"evaluators": [{"name": "tool_call_count_v1", "type": "builtin"}]}),
+            "annotation_queue_id": queue_id,
+            "annotation_item_ids": json.dumps(ids),
+            "golden_trace_id": tid("t1"),
+        },
+    )
+    done = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")][-1]
+    assert {r["traceId"] for r in done["result"]["traceResults"]} == {tid("t1"), tid("t2")}
+    run = f"/api/runs/{done['result']['runId']}"
+    assert done["result"]["performanceMetrics"]["traceCount"] == 2
+    summary = client.get(run).json()["data"]["summary"]
+    assert summary["trace_count"] == 1
+    assert summary["performance_metrics"]["trace_count"] == 1
+    assert summary["performance_metrics"]["counts"]["traces"] == 1
+    assert {r["traceId"] for r in client.get(f"{run}/results").json()["data"]} == {tid("t2")}
+    assert [label["sessionId"] for label in done["annotations"]] == ["candidate"]
+    assert client.get(f"{run}/annotations").json()["data"] == done["annotations"]
+
+
 def test_memory_mode_returns_the_labels_read_at_the_start(client, mgr, queue):
     _ingest(mgr, "s", "t1")
     _ingest(mgr, "other", "t2")
@@ -378,25 +442,33 @@ def test_memory_mode_returns_the_labels_read_at_the_start(client, mgr, queue):
     assert [a["comment"] for a in edited["annotations"]] == ["other"]
 
 
+async def test_unlabelled_items_skip_upload_and_capture_reads(monkeypatch):
+    repo = MemoryAnnotationRepository()
+    digest = Mock()
+    monkeypatch.setattr(run_labels, "_file_digest", digest)
+    source = run_labels.LabelSource(uuid4(), [uuid4()])
+    assert await run_labels.snapshot_labels(repo, source, ["unused.json"], []) == []
+    digest.assert_not_called()
+
+
+async def test_duplicate_item_ids_are_looked_up_once(tmp_path):
+    item_id = uuid4()
+    source = run_labels.LabelSource(uuid4(), [uuid4(), item_id, item_id])
+    label = RunAnnotation(trace_id="t", session_id="s", label="looks_correct", annotated_at=datetime.now(timezone.utc))
+    path = tmp_path / "trace.json"
+    path.write_bytes(b"{}")
+    repo = MemoryAnnotationRepository()
+    repo.snapshot_annotations = AsyncMock(return_value=[(label, hashlib.sha256(b"{}").digest())])
+    assert await run_labels.snapshot_labels(repo, source, [str(path)], []) == [label]
+    repo.snapshot_annotations.assert_awaited_once_with(source.queue_id, set(source.item_ids))
+
+
 async def test_unreadable_queue_labels_do_not_stop_the_evaluation():
-    class Counting:
-        reads = 0
-
-        async def get_capture(self, *args):
-            Counting.reads += 1
-
-        async def list_annotations(self, *args):
-            return []
-
-    source = run_labels.LabelSource(uuid4(), [uuid4()] * 500)
-    await run_labels.snapshot_labels(Counting(), source, [], [])
-    assert Counting.reads == 1
-
-    class Broken:
-        async def get_capture(self, *args):
-            raise RuntimeError("database gone")
-
-    assert await run_labels.snapshot_labels(Broken(), run_labels.LabelSource(uuid4(), [uuid4()]), [], []) == []
+    repo = MemoryAnnotationRepository()
+    repo.snapshot_annotations = AsyncMock(side_effect=RuntimeError("database gone"))
+    source = run_labels.LabelSource(uuid4(), [uuid4()])
+    assert await run_labels.snapshot_labels(repo, source, [], []) == []
+    repo.snapshot_annotations.assert_awaited_once()
 
 
 def test_item_pages_continue_after_the_last_item(client, mgr, queue):

@@ -9,6 +9,7 @@ query or transaction.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from datetime import datetime, timedelta
@@ -27,7 +28,7 @@ from ..models import (
     RunSpec,
     RunStatus,
 )
-from . import AnnotationConflict, Repos
+from . import AnnotationConflict, CaptureConflict, Repos
 
 if TYPE_CHECKING:
     import asyncpg
@@ -416,6 +417,10 @@ class PostgresResultRepository:
         await self._pool.execute(f"DELETE FROM {self._t} WHERE run_id = $1", run_id)
 
 
+def _document_digest(envelope: str, events: list[asyncpg.Record]) -> bytes:
+    return hashlib.sha256(join_document(envelope, events)).digest()
+
+
 _ITEM_COLUMNS = """
     i.item_id, i.queue_id, s.session_id, s.trace_id AS primary_trace_id, s.summary,
     i.label, i.comment, i.annotated_at, i.created_at
@@ -515,7 +520,7 @@ class PostgresAnnotationRepository:
             if not await conn.fetchval(f"SELECT 1 FROM {self._queues} WHERE queue_id=$1 FOR UPDATE", item.queue_id):
                 return None
             row = await conn.fetchrow(
-                f"""SELECT {_ITEM_COLUMNS} FROM {self._members}
+                f"""SELECT {_ITEM_COLUMNS}, s.capture_digest FROM {self._members}
                     WHERE i.queue_id = $1 AND (s.session_id = $2 OR s.trace_id = $3)
                     ORDER BY i.created_at, i.item_id LIMIT 1""",
                 item.queue_id,
@@ -523,6 +528,8 @@ class PostgresAnnotationRepository:
                 item.primary_trace_id,
             )
             if row:
+                if row["capture_digest"] != digest:
+                    raise CaptureConflict
                 return _row_to_item(row)
             ref = await self._retain(conn, item, digest, envelope, events)
             await conn.execute(
@@ -601,10 +608,13 @@ class PostgresAnnotationRepository:
             )
             if row is None:
                 return None
-            events = await conn.fetch(
-                f"SELECT kind, payload FROM {self._events} WHERE session_ref=$1 ORDER BY event_id", row["id"]
-            )
+            events = await self._session_events(conn, row["id"])
         return row["summary"], await asyncio.to_thread(join_document, row["otlp_envelope"], events)
+
+    async def _session_events(self, conn: asyncpg.Connection, session_ref: UUID) -> list[asyncpg.Record]:
+        return await conn.fetch(
+            f"SELECT kind, payload FROM {self._events} WHERE session_ref=$1 ORDER BY event_id", session_ref
+        )
 
     async def annotate(
         self, queue_id: UUID, item_id: UUID, annotation: Annotation, replaces: datetime | None
@@ -632,17 +642,26 @@ class PostgresAnnotationRepository:
             return None
         raise AnnotationConflict(_row_to_item(current))
 
-    async def list_annotations(self, queue_id: UUID, item_ids: list[UUID] | None = None) -> list[RunAnnotation]:
-        rows = await self._pool.fetch(
-            f"""
-            SELECT s.trace_id, s.session_id, i.label, i.comment, i.annotated_at FROM {self._members}
-             WHERE queue_id = $1 AND label IS NOT NULL AND ($2::uuid[] IS NULL OR item_id = ANY($2::uuid[]))
-             ORDER BY i.created_at, i.item_id
-            """,
-            queue_id,
-            item_ids,
-        )
-        return [RunAnnotation(**dict(r)) for r in rows]
+    async def snapshot_annotations(self, queue_id: UUID, item_ids: set[UUID]) -> list[tuple[RunAnnotation, bytes]]:
+        # A concurrent deletion must not remove some documents after we have read the labels.
+        async with self._pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+            rows = conn.cursor(
+                f"""
+                SELECT s.id, s.otlp_envelope, s.trace_id, s.session_id, i.label, i.comment, i.annotated_at
+                  FROM {self._members}
+                 WHERE i.queue_id = $1 AND i.label IS NOT NULL AND i.item_id = ANY($2::uuid[])
+                 ORDER BY i.created_at, i.item_id
+                """,
+                queue_id,
+                list(item_ids),
+                prefetch=1,
+            )
+            labels = []
+            async for row in rows:
+                events = await self._session_events(conn, row["id"])
+                digest = await asyncio.to_thread(_document_digest, row["otlp_envelope"], events)
+                labels.append((RunAnnotation(**dict(row)), digest))
+            return labels
 
     async def add_run_annotations(self, run_id: UUID, annotations: list[RunAnnotation]) -> int:
         status = await self._pool.execute(

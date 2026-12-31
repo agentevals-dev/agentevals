@@ -191,7 +191,7 @@ export const UploadView: React.FC = () => {
   const canRunEvaluation =
     state.traceFiles.length > 0 &&
     state.selectedEvaluatorNames.length > 0 &&
-    !state.isLoadingMetadata;
+    !state.isLoadingMetadata && !state.metadataError;
 
   return (
     <div css={uploadViewStyle}>
@@ -215,6 +215,14 @@ export const UploadView: React.FC = () => {
         </p>
       </div>
 
+      {state.metadataError && (
+        <div role="alert" style={{ color: 'var(--status-failure)' }}>
+          Could not load trace metadata: {state.metadataError}{' '}
+          <Button onClick={() => actions.setTraceFiles(state.traceFiles, state.annotationSource ?? undefined)}>
+            Retry
+          </Button>
+        </div>
+      )}
       <div className="upload-grid">
         {state.evaluationOrigin === 'streaming' ? (
           <>
@@ -335,7 +343,10 @@ export const UploadView: React.FC = () => {
                 description="Upload one or more trace files (.json or .jsonl)"
                 multiple
                 accept=".json,.jsonl"
-                onChange={actions.setTraceFiles}
+                onChange={(files) => {
+                  actions.setGoldenTraceId(null);
+                  void actions.setTraceFiles(files);
+                }}
               />
               {state.traceFiles.length > 0 && (
                 <div style={{
@@ -415,7 +426,10 @@ export const UploadView: React.FC = () => {
               <FileDropZone
                 title="Drop eval set file here"
                 description="Upload golden eval set JSON for comparison"
-                onChange={(files) => actions.setEvalSet(files[0] || null)}
+                onChange={(files) => {
+                  actions.setGoldenTraceId(null);
+                  actions.setEvalSet(files[0] || null);
+                }}
               />
               {state.evalSetFile && (
                 <div style={{

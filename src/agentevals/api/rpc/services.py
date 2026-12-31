@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import grpc
 
@@ -24,10 +24,9 @@ from ...config import MAX_RUBRIC_ID_LENGTH, MAX_RUBRIC_TEXT_LENGTH, MAX_RUBRICS_
 from ...genai.extract import extract_conversation
 from ...run.service import RunService, RunSubmitConflict
 from ...runner import evaluation_groups
-from ...storage.models import Annotation, AnnotationQueue, RunStatus
+from ...storage.models import RunStatus
 from ...storage.repos import AnnotationConflict, AnnotationRepository, AnnotationStorageFull
 from ...streaming.manager import LiveManager, TooManyWatchers
-from ..annotation_routes import AnnotateRequest, CreateQueueRequest
 from ..evaluation import (
     CredentialResolutionError,
     Done,
@@ -38,7 +37,7 @@ from ..evaluation import (
     Progress,
     stream_evaluation,
 )
-from ..queue_items import ItemRefused, Refusal, add_session
+from ..queue_items import AnnotateRequest, CreateQueueRequest, ItemRefused, Refusal, add_session
 from ..v1alpha1 import (
     annotations_pb2,
     annotations_pb2_grpc,
@@ -113,6 +112,15 @@ def _from_token(token: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ApiError.invalid("page.page_token is not valid")
     return data
+
+
+def _page_offset(page: common_pb2.PageRequest) -> int:
+    if not page.page_token:
+        return 0
+    offset = _from_token(page.page_token).get("offset")
+    if type(offset) is not int or offset < 0:
+        raise ApiError.invalid("page.page_token is not valid")
+    return offset
 
 
 def _uuid(value: str, field: str) -> UUID:
@@ -297,7 +305,7 @@ class RunServicer(runs_pb2_grpc.RunServiceServicer):
     async def ListRunResults(self, request, context):  # noqa: N802
         size = _page_size(request.page)
         run = await self._run(request.run_id)
-        offset = int(_from_token(request.page.page_token).get("offset", 0)) if request.page.page_token else 0
+        offset = _page_offset(request.page)
         results = await self.run_service.list_results(run.run_id)
         page = results[offset : offset + size]
         response = runs_pb2.ListRunResultsResponse(results=[convert.result_to_pb(r) for r in page])
@@ -334,7 +342,7 @@ class RunServicer(runs_pb2_grpc.RunServiceServicer):
     async def ListRunAnnotations(self, request, context):  # noqa: N802
         size = _page_size(request.page)
         run = await self._run(request.run_id)
-        offset = int(_from_token(request.page.page_token).get("offset", 0)) if request.page.page_token else 0
+        offset = _page_offset(request.page)
         annotations = await self.run_service.list_annotations(run.run_id)
         page = annotations[offset : offset + size]
         response = runs_pb2.ListRunAnnotationsResponse(annotations=[convert.run_annotation_to_pb(a) for a in page])
@@ -391,8 +399,8 @@ class AnnotationServicer(annotations_pb2_grpc.AnnotationServiceServicer):
 
     @rpc()
     async def CreateQueue(self, request, context):  # noqa: N802
-        name = CreateQueueRequest(name=request.name).name
-        queue = await self._repo().create_queue(AnnotationQueue(queue_id=uuid4(), name=name))
+        payload = CreateQueueRequest(name=request.name)
+        queue = await self._repo().create_queue(payload.to_queue())
         return annotations_pb2.CreateQueueResponse(queue=convert.queue_to_pb(queue))
 
     @rpc()
@@ -458,9 +466,8 @@ class AnnotationServicer(annotations_pb2_grpc.AnnotationServiceServicer):
                 "label must be ANNOTATION_LABEL_LOOKS_CORRECT or ANNOTATION_LABEL_DOESNT_LOOK_CORRECT"
             )
         payload = AnnotateRequest(label=label, comment=request.comment, replaces=_replaces(request))
-        annotation = Annotation(label=payload.label, comment=payload.comment, annotated_at=datetime.now(UTC))
         try:
-            item = await self._repo().annotate(queue_id, item_id, annotation, payload.replaces)
+            item = await self._repo().annotate(queue_id, item_id, payload.to_annotation(), payload.replaces)
         except AnnotationStorageFull as exc:
             raise _storage_full(exc) from exc
         except AnnotationConflict as exc:

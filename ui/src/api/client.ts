@@ -93,6 +93,7 @@ export async function evaluateTracesStreaming(
   onComplete: (result: RunResult, annotations: RunAnnotation[] | null) => void,
   onError: (error: Error) => void,
   annotationSource?: AnnotationSource | null,
+  goldenTraceId?: string | null,
 ): Promise<void> {
   const formData = new FormData();
 
@@ -105,6 +106,7 @@ export async function evaluateTracesStreaming(
   }
 
   formData.append('config', JSON.stringify(evalConfig));
+  if (goldenTraceId) formData.append('golden_trace_id', goldenTraceId);
   if (annotationSource) {
     formData.append('annotation_queue_id', annotationSource.queueId);
     formData.append('annotation_item_ids', JSON.stringify(annotationSource.itemIds));

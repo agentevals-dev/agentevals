@@ -16,23 +16,13 @@ export function LiveStreamingView() {
   const [isPreparingEvaluation, setIsPreparingEvaluation] = useState(false);
   const [otlpPorts, setOtlpPorts] = useState<{ httpPort: number; grpcPort: number } | null>(null);
 
-  // Keeps the queue entry point visible after a failed reload, so the user can open the queues and retry.
-  const [queuesStale, setQueuesStale] = useState(false);
-  const refreshQueues = () => actions.refreshAnnotationQueues().then(() => setQueuesStale(false), (error) => {
-    setQueuesStale(true);
-    warnQueuesStale(error);
-  });
-  const warnQueuesStale = (error: unknown) => message.warning(
-    `Could not reload the annotation queues (${error instanceof Error ? error.message : 'unknown error'}). `
-    + 'Queue badges may be out of date. Open Annotation Queues to retry.',
-  );
+  const refreshQueues = actions.refreshAnnotationQueues;
 
   useEffect(() => {
     getConfig().then(cfg => setOtlpPorts(cfg.otlp ?? null)).catch(() => {});
     // Other users can create or fill queues while this page was elsewhere.
-    refreshQueues();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void refreshQueues();
+  }, [refreshQueues]);
 
   const totalQueuedSessions = state.annotationQueues.reduce((sum, q) => sum + q.sessionIds.length, 0);
 
@@ -363,7 +353,7 @@ export function LiveStreamingView() {
         )}
       </div>
 
-      {(state.annotationQueues.length > 0 || queuesStale) && (
+      {(state.annotationQueues.length > 0 || state.queuesError) && (
         <div style={{
           padding: '16px 20px',
           background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.08) 0%, rgba(124, 58, 237, 0.08) 100%)',
@@ -381,6 +371,9 @@ export function LiveStreamingView() {
             <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: 0 }}>
               {totalQueuedSessions} session{totalQueuedSessions !== 1 ? 's' : ''} across {state.annotationQueues.length} queue{state.annotationQueues.length !== 1 ? 's' : ''}
             </p>
+            {state.queuesError && (
+              <p role="alert">{state.queuesError}. Queue badges may be out of date. Open Annotation Queues to retry.</p>
+            )}
           </div>
           <button
             onClick={() => actions.setCurrentView('annotation-queue')}

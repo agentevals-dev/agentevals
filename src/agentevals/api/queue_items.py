@@ -1,14 +1,38 @@
-"""Adding a live session to an annotation queue, for the REST and gRPC APIs."""
+"""Annotation queue writes shared by REST and gRPC."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from enum import Enum
+from typing import Annotated
 from uuid import UUID, uuid4
 
-from ..storage.models import AnnotationQueueItem
-from ..storage.repos import AnnotationRepository
+from pydantic import AwareDatetime, Field, StringConstraints
+
+from ..storage.models import Annotation, AnnotationLabel, AnnotationQueue, AnnotationQueueItem
+from ..storage.repos import AnnotationRepository, CaptureConflict
 from ..streaming.manager import LiveManager
-from .routes import _MAX_UPLOAD_BYTES
+from .models import MAX_DOCUMENT_BYTES, CamelModel
+
+# Postgres TEXT cannot hold NUL.
+_NO_NUL = r"^[^\x00]*$"
+
+
+class CreateQueueRequest(CamelModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=_NO_NUL)]
+
+    def to_queue(self) -> AnnotationQueue:
+        return AnnotationQueue(queue_id=uuid4(), name=self.name)
+
+
+class AnnotateRequest(CamelModel):
+    label: AnnotationLabel
+    comment: str = Field(default="", max_length=10_000, pattern=_NO_NUL)
+    # The ``annotatedAt`` the writer read, ``None`` for an item without an annotation.
+    replaces: AwareDatetime | None = None
+
+    def to_annotation(self) -> Annotation:
+        return Annotation(label=self.label, comment=self.comment, annotated_at=datetime.now(UTC))
 
 
 class Refusal(str, Enum):
@@ -50,10 +74,10 @@ async def add_session(
         raise ItemRefused(
             Refusal.SESSION_CHANGED, "The session changed since the page loaded it. Reload and try again."
         )
-    if len(capture.document) > _MAX_UPLOAD_BYTES:
+    if len(capture.document) > MAX_DOCUMENT_BYTES:
         raise ItemRefused(
             Refusal.SESSION_TOO_LARGE,
-            f"Session trace exceeds the {_MAX_UPLOAD_BYTES // 2**20} MB evaluation limit",
+            f"Session trace exceeds the {MAX_DOCUMENT_BYTES // 2**20} MB evaluation limit",
         )
     item = AnnotationQueueItem(
         item_id=uuid4(),
@@ -62,19 +86,13 @@ async def add_session(
         primary_trace_id=capture.primary_trace_id,
         summary=capture.summary,
     )
-    stored = await repo.add_item(item, capture.document)
-    if stored is None:
-        raise ItemRefused(Refusal.QUEUE_NOT_FOUND, f"queue {queue_id} not found")
-    if stored.item_id == item.item_id:
-        return stored, True
-    saved = await repo.get_capture(queue_id, stored.item_id)
-    if saved is None:
-        raise ItemRefused(Refusal.ITEM_NOT_FOUND, "Session no longer queued")
-    # A late log can change the exported trace without changing its summary.
-    if saved != (capture.summary, capture.document):
+    try:
+        stored = await repo.add_item(item, capture.document)
+    except CaptureConflict as exc:
         raise ItemRefused(
             Refusal.DIFFERENT_COPY,
-            f"The queue holds a different copy of session {stored.session_id!r}. "
-            "Remove that item or use another queue.",
-        )
-    return stored, False
+            "The queue holds a different copy of this session or trace. Remove that item or use another queue.",
+        ) from exc
+    if stored is None:
+        raise ItemRefused(Refusal.QUEUE_NOT_FOUND, f"queue {queue_id} not found")
+    return stored, stored.item_id == item.item_id

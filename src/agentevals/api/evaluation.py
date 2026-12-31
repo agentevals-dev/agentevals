@@ -79,6 +79,7 @@ class Evaluation:
     upload_filenames: list[str] | None = None
     # Stamped on the evaluation result records, and the recorded run's id.
     run_id: str | None = None
+    golden_trace_id: str | None = None
     # Read when the evaluation starts. The recorded run keeps those of the evaluated sessions.
     annotations: list[RunAnnotation] | None = None
 
@@ -160,10 +161,13 @@ async def stream_evaluation(
             if isinstance(item, BaseException):
                 raise item
             if isinstance(item, Done):
+                # The dashboard still needs the reference for its performance charts.
+                golden = evaluation.golden_trace_id
+                scored = item.result.without_reference(golden) if golden else item.result
                 if evaluation.annotations is not None:
-                    item.annotations = labels_of_results(evaluation.annotations, item.result)
+                    item.annotations = labels_of_results(evaluation.annotations, scored)
                     evaluation = replace(evaluation, annotations=item.annotations)
-                run_id = await persist_evaluation(run_service, evaluation, item.result)
+                run_id = await persist_evaluation(run_service, evaluation, scored)
                 if run_id:
                     item.result.run_id = run_id
                 yield item

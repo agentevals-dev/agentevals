@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import json
 import os
 from contextlib import asynccontextmanager
@@ -12,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 
+from agentevals.api import run_labels
 from agentevals.storage.models import (
     Annotation,
     AnnotationQueue,
@@ -22,7 +24,7 @@ from agentevals.storage.models import (
     RunStatus,
     TraceTarget,
 )
-from agentevals.storage.repos import AnnotationConflict, AnnotationStorageFull
+from agentevals.storage.repos import AnnotationConflict, AnnotationStorageFull, CaptureConflict
 from agentevals.storage.repos.memory import MemoryAnnotationRepository
 
 SCHEMA = "agentevals_test_annotations"
@@ -93,7 +95,8 @@ async def test_same_session_id_keeps_the_first_item(repo):
     queue = await _queue(repo)
     first = await repo.add_item(_item(queue), _document())
 
-    assert await repo.add_item(_item(queue), _document("two")) == first
+    with pytest.raises(CaptureConflict):
+        await repo.add_item(_item(queue), _document("two"))
     assert await repo.get_capture(queue.queue_id, first.item_id) == ("{}", _document())
 
 
@@ -199,12 +202,16 @@ async def test_a_run_keeps_the_annotations_read_from_its_queue(repo):
             Annotation(label="doesnt_look_correct", comment="no", annotated_at=NOW),
             None,
         )
-    read = await repo.list_annotations(queue.queue_id)
+    ids = {item.item_id for item in items.values()}
+    labels = await repo.snapshot_annotations(queue.queue_id, ids)
+    assert [digest for _, digest in labels] == [hashlib.sha256(_document()).digest()] * 2
+    read = [label for label, _ in labels]
     assert [(a.trace_id, a.session_id) for a in read] == [("t1", "kept"), ("t9", "other")]
     assert (await repo.list_queues())[0].primary_trace_ids == ["t1", "t9", "t3"]
-    only = await repo.list_annotations(queue.queue_id, [items["other"].item_id, items["unlabelled"].item_id])
-    assert [a.trace_id for a in only] == ["t9"]
-    assert await repo.list_annotations(queue.queue_id, []) == []
+    only = await repo.snapshot_annotations(queue.queue_id, {items["other"].item_id, items["unlabelled"].item_id})
+    assert only == labels[1:]
+    assert await repo.snapshot_annotations(queue.queue_id, set()) == []
+    assert await repo.snapshot_annotations((await _queue(repo)).queue_id, ids) == []
 
     run_id = await _run(repo)
     await repo.delete_queue(queue.queue_id)
@@ -215,15 +222,41 @@ async def test_a_run_keeps_the_annotations_read_from_its_queue(repo):
         ("t1", "kept", "doesnt_look_correct", "no", NOW),
         ("t9", "other", "doesnt_look_correct", "no", NOW),
     ]
-    assert await repo.list_annotations(queue.queue_id) == []
+    assert await repo.snapshot_annotations(queue.queue_id, ids) == []
     assert await repo.add_run_annotations(run_id, []) == 0
+
+
+async def test_deleting_the_queue_during_upload_verification_keeps_all_labels(repo, tmp_path, monkeypatch):
+    queue = await _queue(repo)
+    ids, paths = [], []
+    for session in ("a", "b"):
+        document = _document(session)
+        item = await repo.add_item(_item(queue, session), document)
+        await repo.annotate(queue.queue_id, item.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
+        path = tmp_path / session
+        path.write_bytes(document)
+        ids.append(item.item_id)
+        paths.append(str(path))
+
+    loop = asyncio.get_running_loop()
+    digest = run_labels._file_digest
+
+    def delete_before_hashing(path):
+        if path == paths[0]:
+            asyncio.run_coroutine_threadsafe(repo.delete_queue(queue.queue_id), loop).result(timeout=5)
+        return digest(path)
+
+    monkeypatch.setattr(run_labels, "_file_digest", delete_before_hashing)
+    labels = await run_labels.snapshot_labels(repo, run_labels.LabelSource(queue.queue_id, ids), paths, [])
+    assert await repo.list_queues() == []
+    assert [label.session_id for label in labels] == ["a", "b"]
 
 
 async def test_one_trace_is_queued_once(repo):
     queue = await _queue(repo)
-    first = await repo.add_item(_item(queue, "s", "t1"), _document())
-    renamed = await repo.add_item(_item(queue, "renamed", "t1"), _document("two"))
-    assert renamed.item_id == first.item_id
+    await repo.add_item(_item(queue, "s", "t1"), _document())
+    with pytest.raises(CaptureConflict):
+        await repo.add_item(_item(queue, "renamed", "t1"), _document())
     assert [i.session_id for i in await repo.list_items(queue.queue_id, limit=10)] == ["s"]
 
 

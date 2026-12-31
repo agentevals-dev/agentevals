@@ -14,6 +14,8 @@ from pydantic.alias_generators import to_camel
 from ..config import EvalParams
 from ..storage.models import RunAnnotation
 
+MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+
 T = TypeVar("T")
 
 

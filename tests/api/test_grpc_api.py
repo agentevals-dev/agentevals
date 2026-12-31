@@ -983,6 +983,16 @@ class TestAnnotations:
         assert error.value.code() == grpc.StatusCode.FAILED_PRECONDITION
         assert _error_info(error.value).reason == "STORAGE_NOT_CONFIGURED"
 
+    @pytest.mark.parametrize("offset", [None, -1, True, 1.5, "1"])
+    async def test_invalid_annotation_page_offsets(self, channel, offset):
+        stub = runs_pb2_grpc.RunServiceStub(channel)
+        run = (await stub.SubmitRun(runs_pb2.SubmitRunRequest(spec=_run_spec()))).run
+        token = base64.urlsafe_b64encode(json.dumps({"offset": offset}).encode()).decode()
+        request = runs_pb2.ListRunAnnotationsRequest(run_id=run.run_id, page=common_pb2.PageRequest(page_token=token))
+        with pytest.raises(grpc.aio.AioRpcError) as error:
+            await stub.ListRunAnnotations(request)
+        assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
     async def test_a_run_lists_the_annotations_it_was_scored_with(self, channel, repos):
         from agentevals.storage.models import RunAnnotation
 

@@ -36,6 +36,7 @@ from ...storage.models import (
     RunSpec,
     RunStatus,
 )
+from ..models import MAX_DOCUMENT_BYTES
 from ..redact import redact_run
 from ..v1alpha1 import annotations_pb2, common_pb2, evaluation_pb2, runs_pb2, views_pb2
 from ..views import json_safe
@@ -90,8 +91,6 @@ TRACE_FORMAT_FROM_PB = {
     common_pb2.TRACE_FORMAT_JAEGER_JSON: "jaeger-json",
 }
 TRACE_FORMAT = {"otlp-json": common_pb2.TRACE_FORMAT_OTLP_JSON, "jaeger-json": common_pb2.TRACE_FORMAT_JAEGER_JSON}
-
-MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
 
 # ---------------------------------------------------------------- Struct and Value

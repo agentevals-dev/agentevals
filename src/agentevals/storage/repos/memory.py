@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
@@ -17,7 +18,7 @@ from uuid import UUID
 
 from ..captures import capture_digest
 from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
-from . import AnnotationConflict, AnnotationStorageFull, Repos
+from . import AnnotationConflict, AnnotationStorageFull, CaptureConflict, Repos
 
 if TYPE_CHECKING:
     from ...streaming.session import TraceSession
@@ -172,6 +173,10 @@ class _Retained:
     references: int = 0
 
 
+def _document_digest(compressed: bytes) -> bytes:
+    return hashlib.sha256(gzip.decompress(compressed)).digest()
+
+
 class MemoryAnnotationRepository:
     """Holds at most ``max_bytes`` of session copies."""
 
@@ -224,8 +229,10 @@ class MemoryAnnotationRepository:
             items = self._items.get(item.queue_id)
             if items is None:
                 return None
-            for existing, _ in items.values():
+            for existing, existing_key in items.values():
                 if existing.session_id == item.session_id or existing.primary_trace_id == item.primary_trace_id:
+                    if existing_key != key:
+                        raise CaptureConflict
                     return existing
             growth = _size(item) + (0 if key in self._captures else len(compressed))
             if self._held + growth > self._max_bytes:
@@ -278,15 +285,22 @@ class MemoryAnnotationRepository:
                 self._release(*entry)
             return entry is not None
 
-    async def list_annotations(self, queue_id: UUID, item_ids: list[UUID] | None = None) -> list[RunAnnotation]:
+    async def snapshot_annotations(self, queue_id: UUID, item_ids: set[UUID]) -> list[tuple[RunAnnotation, bytes]]:
         async with self._lock:
-            return [
+            selected = [
+                (item, self._captures[key].document_gzip)
+                for item, key in self._items.get(queue_id, {}).values()
+                if item.annotation and item.item_id in item_ids
+            ]
+        return [
+            (
                 RunAnnotation(
                     **item.annotation.model_dump(), trace_id=item.primary_trace_id, session_id=item.session_id
-                )
-                for item, _ in self._items.get(queue_id, {}).values()
-                if item.annotation and (item_ids is None or item.item_id in item_ids)
-            ]
+                ),
+                await asyncio.to_thread(_document_digest, compressed),
+            )
+            for item, compressed in selected
+        ]
 
     async def add_run_annotations(self, run_id: UUID, annotations: list[RunAnnotation]) -> int:
         async with self._lock:
