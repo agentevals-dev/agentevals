@@ -36,6 +36,7 @@ from agentevals.custom_evaluators import evaluate_custom_evaluator
 from agentevals.eval_config_loader import load_eval_config
 from agentevals.evaluation_events import _evaluator_type
 from agentevals.genai.extract import extract_conversation
+from agentevals.genai.model import ToolCall
 from agentevals.resolvers import reset_resolved_credentials, set_resolved_credentials
 from test_runner import _make_tool_trace
 
@@ -271,6 +272,39 @@ class TestTurnResults:
 
 
 class TestTurnContent:
+    @pytest.mark.parametrize("metric", [FINAL, TOOL_USE])
+    async def test_missing_ids_do_not_spread_tool_failures_to_other_calls(self, decisions, metric):
+        fake, url = decisions
+        conversation = extract_conversation([_make_tool_trace([])])
+        (turn,) = conversation.turns
+        output = {"items": ["one"]}
+        turn.tool_calls = [
+            ToolCall(name="lookup", result=output),
+            ToolCall(name="lookup", result=output, is_error=True, error_type="timeout"),
+            ToolCall(name="lookup", call_id="call0", is_error=True),
+        ]
+        evaluator = BuiltinMetricDef(
+            name=metric, judge_model="gemini-decision-2", judge_base_url=url, credential_ref="judge", rubrics=[YES]
+        )
+        token = set_resolved_credentials({"judge": "run-key"})
+        try:
+            await evaluate_custom_evaluator(evaluator, conversation, None)
+        finally:
+            reset_resolved_credentials(token)
+
+        (request,) = fake.requests
+        state = request["body"]["input"]
+        state = json.loads(state) if isinstance(state, str) else state
+        steps = state["tool_calls"]["tool_calls_and_response"]
+        ids = [step["tool_call"]["id"] for step in steps]
+        assert len(set(ids)) == 3 and ids[-1] == "call0"
+        assert [step["tool_response"]["id"] for step in steps] == ids
+        assert [step["tool_response"]["response"] for step in steps] == [
+            {"items": ["one"]},
+            {"error": "Tool execution failed: timeout", "output": {"items": ["one"]}},
+            {"error": "Tool execution failed"},
+        ]
+
     @pytest.mark.parametrize(
         ("metric", "expected"),
         [

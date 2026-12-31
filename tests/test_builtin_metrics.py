@@ -227,6 +227,16 @@ def fake_judge(monkeypatch):
 
 
 class TestHallucinationsSeesToolEvidence:
+    async def test_failed_span_without_output_reaches_hallucinations_judge(self, fake_judge):
+        fake_judge(evidence="Tool execution failed: timeout")
+        conversation = _conversation(
+            agent(span_id="a1"), chat(parent="a1"), _tool("lookup", **{"error.type": "timeout"})
+        )
+
+        result = await evaluate_custom_evaluator(BuiltinMetricDef(name="hallucinations_v1"), conversation, None)
+
+        assert result.score == 1.0
+
     async def test_claim_backed_only_by_tool_output_is_supported(self, fake_judge):
         judges = fake_judge(evidence="ROLL-RESULT-17")
         inv = _invocation(
@@ -314,6 +324,24 @@ async def test_every_prebuilt_metric_receives_invocation_events(monkeypatch, met
         assert inv.app_details is not None
 
 
+@pytest.mark.parametrize(
+    "metric_name", ["multi_turn_task_success_v1", "multi_turn_trajectory_quality_v1", "multi_turn_tool_use_quality_v1"]
+)
+async def test_vertex_multi_turn_metrics_receive_failed_tool_output(monkeypatch, metric_name):
+    recorder = _RecordingEvaluator()
+    monkeypatch.setattr(builtin_metrics, "get_evaluator", lambda _metric: recorder)
+    conversation = _conversation(
+        agent(span_id="a1"),
+        chat(parent="a1"),
+        _tool("lookup", **{"error.type": "timeout", "gen_ai.tool.call.result": "partial data"}),
+    )
+
+    await evaluate_custom_evaluator(BuiltinMetricDef(name=metric_name), conversation, None)
+
+    (response,) = get_all_tool_responses(recorder.actual[0].intermediate_data)
+    assert response.response == {"error": "Tool execution failed: timeout", "output": "partial data"}
+
+
 async def test_evaluator_is_resolved_off_the_event_loop(monkeypatch):
     threads = []
     recorder = _RecordingEvaluator()
@@ -363,6 +391,26 @@ class _ToolUseFakeJudge(BaseLlm):
         self.prompts.append(llm_request.contents[0].parts[0].text)
         text = "ID: rubric_0\nProperty: Uses appropriate tools.\nRationale: fake\nVerdict: yes"
         yield LlmResponse(content=genai_types.Content(role="model", parts=[genai_types.Part(text=text)]))
+
+
+@pytest.mark.parametrize("metric_name", ["rubric_based_tool_use_quality_v1", "rubric_based_final_response_quality_v1"])
+async def test_llm_rubric_sees_failure_and_partial_output(monkeypatch, metric_name):
+    conversation = _conversation(
+        agent(span_id="a1"),
+        chat(parent="a1"),
+        _tool("lookup", **{"error.type": "timeout", "gen_ai.tool.call.result": "partial data"}),
+    )
+    rubrics = ["Uses appropriate tools."]
+    evaluator = builtin_metrics.get_evaluator(
+        builtin_metrics.build_eval_metric(metric_name, None, 0.5, rubrics=rubrics)
+    )
+    judge = _ToolUseFakeJudge(model="fake-judge")
+    evaluator._judge_model = judge
+    monkeypatch.setattr(builtin_metrics, "get_evaluator", lambda _: evaluator)
+
+    await evaluate_custom_evaluator(BuiltinMetricDef(name=metric_name, rubrics=rubrics), conversation, None)
+
+    assert judge.prompts and all("Tool execution failed: timeout" in p and "partial data" in p for p in judge.prompts)
 
 
 @pytest.mark.parametrize("metric_name", ["rubric_based_tool_use_quality_v1", "rubric_based_final_response_quality_v1"])

@@ -252,6 +252,17 @@ The `parts` array can contain text, function calls, or function responses. Most 
 
 Each `FunctionCall` has `name`, `args`, and `id`. Each `FunctionResponse` has `name`, `response`, and `id`. Match `id` values between calls and responses to pair them.
 
+The `rubric_based_final_response_quality_v1` and `rubric_based_tool_use_quality_v1`
+metrics pair tool calls and responses by ID. When a trace omits an ID,
+AgentEvals supplies a matching ID for the call and its response.
+
+For failed calls, built-in judges that use tool events receive the original
+non-empty `response.error` or `"Tool execution failed"` with a specific error
+type when available, such as `"Tool execution failed: timeout"`. Partial results
+are preserved under `response.output`. A missing result or an empty object
+(`{}`) produces only the error.
+These additions leave `/api/convert` and golden EvalSet exports unchanged.
+
 Trace conversion returns native ADK `InvocationEvents` in memory so tool calls
 and results retain their source agent's name. EvalSet and `/api/convert` exports
 keep the flat `IntermediateData` JSON above. Golden inputs accept either ADK

@@ -30,7 +30,7 @@ from google.genai import types as genai_types
 from .config import RubricDef
 from .genai.matching import ExpectedConversation, ExpectedTurn
 from .genai.messages import text_of
-from .genai.model import Turn, Usage
+from .genai.model import ToolCall, Turn, Usage
 
 
 def load_eval_set(path: str) -> EvalSet:
@@ -102,6 +102,26 @@ def _as_dict(value: Any, key: str) -> dict[str, Any]:
     return {key: value}
 
 
+def _tool_response(tool: ToolCall, *, for_judge: bool) -> dict[str, Any] | None:
+    result = tool.result
+    if not for_judge or not tool.is_error:
+        return _as_dict(result, "result") if result is not None else None
+
+    if isinstance(result, dict) and result.get("error"):
+        return result
+    message = "Tool execution failed"
+    error_type = (tool.error_type or "").strip()
+    if error_type and error_type.upper() not in {"_OTHER", "TOOL_ERROR", "MCP_TOOL_ERROR"}:
+        message += f": {error_type}"
+    failure = {"error": message}
+    if result is None or result == {}:
+        return failure
+    if isinstance(result, dict) and "output" in result and "error" not in result:
+        return failure | result
+    # An empty or null error field belongs to the original payload.
+    return failure | {"output": result}
+
+
 def _app_details(turn: Turn) -> AppDetails | None:
     """Include all captured tools, even those the agent never called."""
     tools_by_agent: dict[str, dict[str, genai_types.FunctionDeclaration]] = {}
@@ -133,11 +153,18 @@ def _app_details(turn: Turn) -> AppDetails | None:
     )
 
 
-def to_adk_invocation(turn: Turn) -> Invocation:
+def to_adk_invocation(turn: Turn, *, for_judge: bool = False) -> Invocation:
     user_text = text_of(turn.user_input)
     final_text = text_of(turn.final_output)
     events = []
-    for tool in turn.tool_calls:
+    # ADK pairs responses by ID alone. Reserve even the IDs of later calls.
+    existing_ids = {tool.call_id for tool in turn.tool_calls} if for_judge else set()
+    for index, tool in enumerate(turn.tool_calls):
+        call_id = tool.call_id
+        if for_judge and not call_id:
+            call_id = f"call{index}"
+            while call_id in existing_ids:
+                call_id = "_" + call_id
         author = tool.agent_name or turn.agent_name or "agent"
         events.append(
             InvocationEvent(
@@ -147,14 +174,15 @@ def to_adk_invocation(turn: Turn) -> Invocation:
                     parts=[
                         genai_types.Part(
                             function_call=genai_types.FunctionCall(
-                                id=tool.call_id, name=tool.name, args=_as_dict(tool.arguments, "value")
+                                id=call_id, name=tool.name, args=_as_dict(tool.arguments, "value")
                             )
                         )
                     ],
                 ),
             )
         )
-        if tool.result is not None:
+        response = _tool_response(tool, for_judge=for_judge)
+        if response is not None:
             events.append(
                 InvocationEvent(
                     author=author,
@@ -163,7 +191,7 @@ def to_adk_invocation(turn: Turn) -> Invocation:
                         parts=[
                             genai_types.Part(
                                 function_response=genai_types.FunctionResponse(
-                                    id=tool.call_id, name=tool.name, response=_as_dict(tool.result, "result")
+                                    id=call_id, name=tool.name, response=response
                                 )
                             )
                         ],
@@ -191,8 +219,8 @@ def to_adk_invocation(turn: Turn) -> Invocation:
     )
 
 
-def to_adk_invocations(turns: Sequence[Turn]) -> list[Invocation]:
-    return [to_adk_invocation(t) for t in turns]
+def to_adk_invocations(turns: Sequence[Turn], *, for_judge: bool = False) -> list[Invocation]:
+    return [to_adk_invocation(t, for_judge=for_judge) for t in turns]
 
 
 Interval = tuple[int, int]
