@@ -178,7 +178,12 @@ function loadOtlpJsonlTraces(fileContent: string): Trace[] {
   const spans: Span[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
-    spans.push(buildOtlpSpan(JSON.parse(line) as OtlpSpan));
+    const value = JSON.parse(line);
+    if (isRecord(value) && ('resourceSpans' in value || 'batches' in value)) {
+      spans.push(...loadOtlpDocTraces(value as OtlpDocument).flatMap(trace => trace.allSpans));
+    } else {
+      spans.push(buildOtlpSpan(value as OtlpSpan));
+    }
   }
   return buildTracesFromSpans(spans);
 }

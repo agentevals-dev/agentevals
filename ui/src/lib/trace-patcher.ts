@@ -1,9 +1,19 @@
 import type { Trace, Span, Invocation, ParsedTraceFile, SpanEditMapping, SpanLocationRef } from './types';
 import { USER_ROLES, ASSISTANT_ROLES } from './trace-helpers';
+import { pairToolResponses } from './toolPairing';
+
+interface OtlpValue {
+  stringValue?: string;
+  intValue?: string | number;
+  doubleValue?: number;
+  boolValue?: boolean;
+  arrayValue?: { values?: OtlpValue[] };
+  kvlistValue?: { values?: RawAttr[] };
+}
 
 interface RawAttr {
   key: string;
-  value?: { stringValue?: string };
+  value?: OtlpValue;
 }
 
 interface RawTag {
@@ -118,7 +128,8 @@ function carries(span: Span, field: Field): boolean {
  * subtree: like the backend, a wrapper call defers to the provider call inside it, so agent,
  * workflow and bare root anchors all edit the content the backend reads.
  */
-export function buildEditMappings(traces: Trace[]): SpanEditMapping[] {
+export function buildEditMappings(traces: Trace[], invocationIds?: string[]): SpanEditMapping[] {
+  const wanted = invocationIds && new Set(invocationIds);
   const mappings: SpanEditMapping[] = [];
 
   for (const trace of traces) {
@@ -145,9 +156,20 @@ export function buildEditMappings(traces: Trace[]): SpanEditMapping[] {
     }
 
     const byId = new Map(order.map(span => [span.spanId, span]));
-    for (const [spanId, { first, last }] of range) {
-      const anchor = byId.get(spanId)!;
+    for (const [spanId, anchor] of byId) {
+      if (wanted && !wanted.has(spanId)) continue;
+      const targets = range.get(spanId);
+      if (!targets && !wanted) continue;
+      const { first, last } = targets || { first: anchor, last: anchor };
+      const spanIds: string[] = [];
+      const descendants = [anchor];
+      while (descendants.length) {
+        const child = descendants.pop()!;
+        spanIds.push(child.spanId);
+        descendants.push(...child.children.slice().reverse());
+      }
       mappings.push({
+        spanIds,
         invocationId: spanId,
         userInputSpanId: carries(anchor, 'user') ? spanId : first.spanId,
         finalResponseSpanId: carries(anchor, 'response') ? spanId : last.spanId,
@@ -161,21 +183,31 @@ export function buildEditMappings(traces: Trace[]): SpanEditMapping[] {
 export function applyEditsAndSerialize(
   parsedFile: ParsedTraceFile,
   invocations: Invocation[],
-  editMappings: SpanEditMapping[]
+  editMappings: SpanEditMapping[],
+  originals: Invocation[] = [],
 ): string {
+  parsedFile = parseTraceFileForEditing(serialize(parsedFile), parsedFile.fileName);
+  const originalById = new Map(originals.map(inv => [inv.invocationId, inv]));
   const mappingByInvId = new Map(editMappings.map(m => [m.invocationId, m]));
 
   for (const inv of invocations) {
     const mapping = mappingByInvId.get(inv.invocationId);
-    if (!mapping) continue;
+    const original = originalById.get(inv.invocationId);
+    if (!mapping) {
+      if (original && JSON.stringify(original) !== JSON.stringify(inv)) {
+        throw new Error('Cannot locate this invocation in the original trace.');
+      }
+      continue;
+    }
+    if (original) patchTools(parsedFile, mapping, original, inv);
 
     const userText = inv.userContent?.parts?.[0]?.text;
     const responseText = inv.finalResponse?.parts?.[0]?.text;
 
-    if (userText !== undefined) {
+    if (userText !== undefined && (!original || userText !== original.userContent?.parts?.[0]?.text)) {
       patchSpan(parsedFile, mapping.userInputSpanId, 'user', userText);
     }
-    if (responseText !== undefined) {
+    if (responseText !== undefined && (!original || responseText !== original.finalResponse?.parts?.[0]?.text)) {
       patchSpan(parsedFile, mapping.finalResponseSpanId, 'response', responseText);
     }
   }
@@ -185,7 +217,7 @@ export function applyEditsAndSerialize(
 
 interface AttrStore {
   get(key: string): unknown;
-  set(key: string, value: string): void;
+  set(key: string, value: unknown): void;
 }
 
 function otlpStore(rawSpan: RawSpan): AttrStore {
@@ -201,11 +233,11 @@ function otlpStore(rawSpan: RawSpan): AttrStore {
     return undefined;
   };
   return {
-    get: key => find(key)?.value?.stringValue,
+    get: key => decodeValue(find(key)?.value),
     set: (key, value) => {
       for (const attrs of lists) {
         for (const attr of attrs) {
-          if (attr.key === key && attr.value?.stringValue !== undefined) attr.value = { stringValue: value };
+          if (attr.key === key) attr.value = encodeValue(value);
         }
       }
     },
@@ -221,6 +253,122 @@ function jaegerStore(rawSpan: RawSpan): AttrStore {
       if (tag) tag.value = value;
     },
   };
+}
+
+function decodeValue(value: OtlpValue | undefined): unknown {
+  if (!value) return undefined;
+  if (value.stringValue !== undefined) return value.stringValue;
+  if (value.intValue !== undefined) return value.intValue;
+  if (value.doubleValue !== undefined) return value.doubleValue;
+  if (value.boolValue !== undefined) return value.boolValue;
+  if (value.arrayValue) return (value.arrayValue.values || []).map(decodeValue);
+  if (value.kvlistValue) return Object.fromEntries(
+    (value.kvlistValue.values || []).map(attr => [attr.key, decodeValue(attr.value)]),
+  );
+}
+
+function encodeValue(value: unknown): OtlpValue {
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'boolean') return { boolValue: value };
+  if (typeof value === 'number') return { doubleValue: value };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(encodeValue) } };
+  if (isRecord(value)) return { kvlistValue: {
+    values: Object.entries(value).map(([key, item]) => ({ key, value: encodeValue(item) })),
+  } };
+  return {};
+}
+
+function jsonValue(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+function writeValue(store: AttrStore, key: string, value: unknown): boolean {
+  const old = store.get(key);
+  if (old === undefined) return false;
+  store.set(key, typeof old === 'string' && typeof value !== 'string' ? JSON.stringify(value) : value);
+  return true;
+}
+
+function patchTools(file: ParsedTraceFile, mapping: SpanEditMapping, before: Invocation, after: Invocation): void {
+  const calls = before.intermediateData?.toolUses || [];
+  const responses = before.intermediateData?.toolResponses || [];
+  const paired = pairToolResponses(calls, responses);
+  const updatedResponses = pairToolResponses(after.intermediateData.toolUses, after.intermediateData.toolResponses);
+  calls.forEach((call, index) => {
+    const updated = after.intermediateData.toolUses[index];
+    const response = paired[index];
+    const updatedResponse = updatedResponses[index];
+    if (!updated || updated.id !== call.id) throw new Error('Tool call identities must be preserved.');
+    const changes = {
+      name: call.name !== updated.name,
+      args: JSON.stringify(call.args) !== JSON.stringify(updated.args),
+      response: JSON.stringify(response?.response) !== JSON.stringify(updatedResponse?.response),
+    };
+    if (!Object.values(changes).some(Boolean)) return;
+    const found = { name: false, args: false, response: false };
+    const uniqueName = calls.filter(other => other.name === call.name).length === 1;
+    const matches = (id: unknown, name: unknown) =>
+      call.id && id ? id === call.id : uniqueName && name === call.name;
+    const spans = mapping.spanIds.map(id => file.spanIndex.get(id)?.raw as RawSpan).filter(Boolean);
+    const toolSpans = spans.filter(raw => {
+      const store = file.format === 'jaeger' ? jaegerStore(raw) : otlpStore(raw);
+      return store.get('gen_ai.operation.name') === 'execute_tool';
+    });
+    for (const raw of spans) {
+      const store = file.format === 'jaeger' ? jaegerStore(raw) : otlpStore(raw);
+      if (toolSpans.includes(raw) && matches(store.get('gen_ai.tool.call.id'), store.get('gen_ai.tool.name'))) {
+        if (changes.name) found.name = writeValue(store, 'gen_ai.tool.name', updated.name) || found.name;
+        for (const key of ['gen_ai.tool.call.arguments', 'gcp.vertex.agent.tool_call_args']) {
+          if (!changes.args) continue;
+          const old = jsonValue(store.get(key));
+          const value = !isRecord(old) && Object.keys(updated.args).length === 1 && 'value' in updated.args
+            ? updated.args.value : updated.args;
+          found.args = writeValue(store, key, value) || found.args;
+        }
+        for (const key of ['gen_ai.tool.call.result', 'gcp.vertex.agent.tool_response']) {
+          if (!changes.response || !updatedResponse) continue;
+          const old = jsonValue(store.get(key));
+          const value = !isRecord(old) && Object.keys(updatedResponse.response).length === 1 && 'result' in updatedResponse.response
+            ? updatedResponse.response.result : updatedResponse.response;
+          found.response = writeValue(store, key, value) || found.response;
+        }
+      }
+      // A model may repeat a call and its result in later requests in the same turn.
+      for (const key of [...MESSAGE_KEYS.user, ...MESSAGE_KEYS.response, ADK_REQUEST_KEY, ADK_RESPONSE_KEY]) {
+        const value = store.get(key);
+        if (value === undefined) continue;
+        const data = jsonValue(value);
+        if (typeof data !== 'object' || data === null) continue;
+        const visit = (node: unknown): void => {
+          if (Array.isArray(node)) { node.forEach(visit); return; }
+          if (!isRecord(node)) return;
+          const fc = node.functionCall || node.function_call;
+          const fr = node.functionResponse || node.function_response;
+          const request = isRecord(fc) ? fc : node.type === 'tool_call' ? node : undefined;
+          const result = isRecord(fr) ? fr : node.type === 'tool_call_response' ? node : undefined;
+          if (request && matches(request.id, request.name)) {
+            if (changes.name) { request.name = updated.name; found.name = true; }
+            if (changes.args) {
+              request[request === node ? 'arguments' : 'args'] = updated.args;
+              found.args = true;
+            }
+          }
+          if (result && matches(result.id, result.name)) {
+            if (changes.name) { result.name = updated.name; found.name = true; }
+            if (changes.response && updatedResponse) { result.response = updatedResponse.response; found.response = true; }
+          }
+          for (const key of ['contents', 'content', 'parts', 'messages']) visit(node[key]);
+        };
+        visit(data);
+        store.set(key, typeof value === 'string' ? JSON.stringify(data) : data);
+      }
+    }
+    const missing = (Object.keys(changes) as Array<keyof typeof changes>).filter(key => changes[key] && !found[key]);
+    if (missing.length) throw new Error(
+      'Cannot safely locate ' + missing.join(', ') + ' for tool ' + call.name + ' in this trace.',
+    );
+  });
 }
 
 /** Patch every representation of the message the span carries, so the file stays consistent

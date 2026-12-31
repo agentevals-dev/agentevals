@@ -538,6 +538,7 @@ export interface ParsedTraceFile {
 }
 
 export interface SpanEditMapping {
+  spanIds: string[];
   /** The turn's anchor span id. */
   invocationId: string;
   userInputSpanId: string;

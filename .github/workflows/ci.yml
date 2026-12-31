@@ -62,6 +62,9 @@ jobs:
       - name: Lint UI
         working-directory: ui
         run: npm run lint
+      - name: Test UI
+        working-directory: ui
+        run: npm test
 
   proto:
     name: Protobuf Contract Check
