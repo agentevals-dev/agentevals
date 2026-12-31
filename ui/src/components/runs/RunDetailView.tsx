@@ -11,6 +11,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import type { Run, RunAnnotation, RunResultRow, ResultStatus2, ToolCallComparison } from '../../lib/types';
+import { groupAnnotationsByTrace } from '../../lib/run-annotations';
 import { getRun, getRunAnnotations, getRunResults, StorageUnavailableError } from '../../api/client';
 import { STATUS_COLORS, formatDuration, formatTimestamp, passRate, runDurationMs } from './runHistory';
 
@@ -66,10 +67,7 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
         if (!active) return;
         setRun(r);
         setResults(rows);
-        setAnnotations(saved && saved.reduce(
-          (byTrace, a) => byTrace.set(a.traceId, [...(byTrace.get(a.traceId) ?? []), a]),
-          new Map<string, RunAnnotation[]>(),
-        ));
+        setAnnotations(saved === null ? null : groupAnnotationsByTrace(saved));
       } catch (err) {
         if (!active) return;
         setError(

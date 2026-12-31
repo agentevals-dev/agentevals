@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
+import { useEvaluationPreparation } from '../../context/useEvaluationPreparation';
 import { useTraceContext } from '../../context/TraceContext';
 import { SessionCard } from './SessionCard';
 import { config } from '../../config';
@@ -13,7 +14,11 @@ export function LiveStreamingView() {
   const setActiveSessions = actions.setStreamingSessions;
   const [connectionStatus, setConnectionStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
   const [selectedGoldenId, setSelectedGoldenId] = useState<string | null>(null);
-  const [isPreparingEvaluation, setIsPreparingEvaluation] = useState(false);
+  const goldenSession = selectedGoldenId ? activeSessions.get(selectedGoldenId) : undefined;
+  const goldenTraceId = goldenSession && primaryTraceId(goldenSession);
+  const { isPreparingEvaluation, startPreparation, cancelPreparation } = useEvaluationPreparation(
+    selectedGoldenId ?? undefined, goldenTraceId,
+  );
   const [otlpPorts, setOtlpPorts] = useState<{ httpPort: number; grpcPort: number } | null>(null);
 
   const refreshQueues = actions.refreshAnnotationQueues;
@@ -150,12 +155,11 @@ export function LiveStreamingView() {
   const handleContinueToEvaluation = async () => {
     if (!selectedGoldenId) return;
 
-    setIsPreparingEvaluation(true);
+    const attempt = startPreparation();
 
     try {
-      const goldenSession = activeSessions.get(selectedGoldenId);
-      if (!goldenSession) {
-        throw new Error('Golden session not found');
+      if (!goldenSession || goldenSession.turns.length === 0 || !goldenTraceId) {
+        throw new Error('The selected reference has no trace available. Choose another session.');
       }
 
       if (import.meta.env.DEV) {
@@ -163,6 +167,7 @@ export function LiveStreamingView() {
       }
 
       const evalSetResponse = await fetch(config.api.endpoints.streamingCreateEvalSet, {
+        signal: attempt.signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -176,6 +181,7 @@ export function LiveStreamingView() {
       }
 
       const evalSetEnvelope = await evalSetResponse.json();
+      if (attempt.signal.aborted) return;
       const evalSetBlob = new Blob([JSON.stringify(evalSetEnvelope.data.evalSet, null, 2)], { type: 'application/json' });
       const evalSetFile = new File([evalSetBlob], `eval_set_${selectedGoldenId}.json`, { type: 'application/json' });
 
@@ -187,7 +193,6 @@ export function LiveStreamingView() {
       // the results view keeps it out of pass/fail scoring (scoring it against
       // the eval set derived from itself is a trivial pass).
       const sessionIds = Array.from(activeSessions.keys());
-      const goldenTraceId = primaryTraceId(goldenSession) || null;
 
       const traceFiles = await Promise.all(
         sessionIds.map(async (id) => {
@@ -197,18 +202,22 @@ export function LiveStreamingView() {
           }
 
           const traceResponse = await fetch(config.api.endpoints.streamingGetTrace, {
+            signal: attempt.signal,
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ session_id: id }),
           });
 
-          if (!traceResponse.ok) {
+          const content = traceResponse.ok ? (await traceResponse.json()).data?.traceContent : null;
+          if (typeof content !== 'string' || !content.trim()) {
+            if (id === selectedGoldenId) {
+              throw new Error('Could not download the selected reference trace. Retry or choose another session.');
+            }
             console.warn(`Failed to get trace for session ${id}`);
             return null;
           }
 
-          const traceEnvelope = await traceResponse.json();
-          const traceBlob = new Blob([traceEnvelope.data.traceContent], { type: 'application/json' });
+          const traceBlob = new Blob([content], { type: 'application/json' });
           return new File([traceBlob], `trace_${id}.jsonl`, { type: 'application/json' });
         })
       );
@@ -219,13 +228,14 @@ export function LiveStreamingView() {
         console.log(`Loaded ${validTraceFiles.length} trace files and 1 eval set`);
       }
 
-      if (!mountedRef.current) return;
+      if (attempt.signal.aborted) return;
       await actions.prepareEvaluation({ origin: 'streaming', traceFiles: validTraceFiles, evalSetFile, goldenTraceId });
     } catch (error) {
+      if (attempt.signal.aborted) return;
       console.error('Failed to prepare evaluation:', error);
-      alert(`Failed to prepare evaluation: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      message.error(`Failed to prepare evaluation: ${error instanceof Error ? error.message : 'Unknown error'}`);
     } finally {
-      setIsPreparingEvaluation(false);
+      attempt.finish();
     }
   };
 
@@ -325,6 +335,7 @@ export function LiveStreamingView() {
             {completedSessions.length > 0 && (
               <button
                 onClick={() => {
+                  cancelPreparation();
                   actions.clearAllSessions();
                   if (selectedGoldenId && completedSessions.some(s => sessionId(s) === selectedGoldenId)) {
                     setSelectedGoldenId(null);
@@ -592,6 +603,7 @@ export function LiveStreamingView() {
                       selectedGoldenId === sessionId(session) ? null : sessionId(session)
                     )}
                     onRemove={() => {
+                      cancelPreparation();
                       actions.removeSession(sessionId(session));
                       if (selectedGoldenId === sessionId(session)) setSelectedGoldenId(null);
                     }}

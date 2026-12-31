@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message, Popconfirm, Select } from 'antd';
+import { useEvaluationPreparation } from '../../context/useEvaluationPreparation';
 import { useTraceContext } from '../../context/TraceContext';
 import { AnnotationTable } from './AnnotationTable';
 import { AnnotationDetailPanel } from './AnnotationDetailPanel';
@@ -32,7 +33,6 @@ export function AnnotationQueueView() {
   // The item as it was when opened, so its editor and draft outlive a refresh that drops it.
   const [openedItem, setOpenedItem] = useState<AnnotationQueueItem | null>(null);
   const [selectedGoldenId, setSelectedGoldenId] = useState<string | null>(null);
-  const [isPreparingEvaluation, setIsPreparingEvaluation] = useState(false);
   const [newQueueName, setNewQueueName] = useState('');
   const [showNewQueueInput, setShowNewQueueInput] = useState(false);
 
@@ -49,6 +49,8 @@ export function AnnotationQueueView() {
   const selectedRemoved = !!openedItem
     && (openedItem.queueId !== queueId || (!listedItem && !!current && !current.error));
   const goldenItem = items.find(item => item.itemId === selectedGoldenId) ?? null;
+
+  const { isPreparingEvaluation, startPreparation, cancelPreparation } = useEvaluationPreparation(goldenItem?.itemId);
 
   const [isCreating, setIsCreating] = useState(false);
   const queueIdRef = useRef(queueId);
@@ -91,11 +93,7 @@ export function AnnotationQueueView() {
     void resync();
   };
 
-  // Bumped when the queue or golden item changes, so a pending preparation for the old one stops.
-  const preparation = useRef(0);
-
   const selectQueue = (id: string | null) => {
-    preparation.current++;
     actions.setCurrentAnnotationQueueId(id);
     setOpenedItem(null);
     setSelectedGoldenId(null);
@@ -131,7 +129,7 @@ export function AnnotationQueueView() {
 
   const handleRemoveItem = async (itemId: string) => {
     if (!queueId) return;
-    preparation.current++;
+    cancelPreparation();
     try {
       await deleteQueueItem(queueId, itemId);
     } catch (error) {
@@ -195,20 +193,22 @@ export function AnnotationQueueView() {
       );
       return;
     }
-    const attempt = ++preparation.current;
-    setIsPreparingEvaluation(true);
+    const attempt = startPreparation();
 
     try {
-      const evalSet = await createQueueItemEvalSet(queueId, goldenItem.itemId, `golden_${goldenItem.sessionId}`);
+      const evalSet = await createQueueItemEvalSet(
+        queueId, goldenItem.itemId, `golden_${goldenItem.sessionId}`, attempt.signal,
+      );
+      if (attempt.signal.aborted) return;
       const evalSetFile = new File(
         [JSON.stringify(evalSet, null, 2)], `eval_set_${goldenItem.itemId}.json`, { type: 'application/json' },
       );
       // Item ids keep file names short; the saved document carries the session name.
       const traceFiles = await Promise.all(completedItems.map(async (item) => new File(
-        [await getQueueItemTrace(queueId, item.itemId)], `trace_${item.itemId}.jsonl`, { type: 'application/json' },
+        [await getQueueItemTrace(queueId, item.itemId, attempt.signal)], `trace_${item.itemId}.jsonl`, { type: 'application/json' },
       )));
 
-      if (!mountedRef.current || attempt !== preparation.current) return;
+      if (attempt.signal.aborted) return;
       await actions.prepareEvaluation({
         origin: 'annotation-queue',
         traceFiles,
@@ -217,9 +217,10 @@ export function AnnotationQueueView() {
         annotationSource: { queueId, itemIds: completedItems.map(item => item.itemId) },
       });
     } catch (error) {
+      if (attempt.signal.aborted) return;
       message.error(`Failed to prepare evaluation: ${errorText(error)}`);
     } finally {
-      setIsPreparingEvaluation(false);
+      attempt.finish();
     }
   };
 
@@ -493,7 +494,6 @@ export function AnnotationQueueView() {
                   onSelectItem={(itemId) => setOpenedItem(items.find((item) => item.itemId === itemId) ?? null)}
                   selectedGoldenId={selectedGoldenId}
                   onSelectGolden={(itemId) => {
-                    preparation.current++;
                     setSelectedGoldenId(selectedGoldenId === itemId ? null : itemId);
                   }}
                   onRemoveItem={handleRemoveItem}

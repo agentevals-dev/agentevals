@@ -339,9 +339,10 @@ export async function healthCheck(): Promise<{ status: string; version: string }
   }
 }
 
-async function annotationRequest(path: string, method = 'GET', body?: unknown): Promise<Response> {
+async function annotationRequest(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<Response> {
   const response = await fetch(`${config.api.endpoints.annotationQueues}${path}`, {
     method,
+    signal,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -421,13 +422,15 @@ export async function getQueueItemSession(queueId: string, itemId: string): Prom
   return fromJson(SessionSchema, await response.json(), { ignoreUnknownFields: true });
 }
 
-export async function getQueueItemTrace(queueId: string, itemId: string): Promise<Blob> {
-  return (await annotationRequest(`/${queueId}/items/${itemId}/trace`)).blob();
+export async function getQueueItemTrace(queueId: string, itemId: string, signal: AbortSignal): Promise<Blob> {
+  return (await annotationRequest(`/${queueId}/items/${itemId}/trace`, 'GET', undefined, signal)).blob();
 }
 
-export async function createQueueItemEvalSet(queueId: string, itemId: string, evalSetId: string): Promise<EvalSet> {
+export async function createQueueItemEvalSet(
+  queueId: string, itemId: string, evalSetId: string, signal: AbortSignal,
+): Promise<EvalSet> {
   const data = await unwrap<{ evalSet: EvalSet }>(
-    await annotationRequest(`/${queueId}/items/${itemId}/eval-set`, 'POST', { evalSetId }),
+    await annotationRequest(`/${queueId}/items/${itemId}/eval-set`, 'POST', { evalSetId }, signal),
   );
   return data.evalSet;
 }

@@ -6,6 +6,7 @@ import type { ViewType, EvalConfig, EvalSet, EvalSetMetadata, EvalCase } from '.
 import { isComplete } from '../lib/liveSessions';
 import type { Session } from '../lib/liveSessions';
 import { evaluateTracesStreaming, convertTraces, getConfig, healthCheck, listAnnotationQueues, loadMetrics } from '../api/client';
+import { groupAnnotationsByTrace } from '../lib/run-annotations';
 import { buildEvalConfig } from '../lib/eval-config';
 
 interface TraceProviderProps {
@@ -295,9 +296,10 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                   sessionId: prev.traceMetadata.get(tr.traceId)?.sessionId,
                 }));
 
+                const annotationsByTrace = groupAnnotationsByTrace(annotations ?? []);
                 const mergedRows = new Map(prev.tableRows);
                 for (const [traceId, row] of mergedRows) {
-                  mergedRows.set(traceId, { ...row, annotations: (annotations ?? []).filter((a) => a.traceId === traceId) });
+                  mergedRows.set(traceId, { ...row, annotations: annotationsByTrace.get(traceId) ?? [] });
                 }
 
                 return {
