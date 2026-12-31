@@ -1,5 +1,26 @@
--- Annotation queues and their items. An item owns a copy of its session, because live
--- sessions expire and their ids can be reused.
+-- Released schemas identify a mutable live session by name. Keep that lookup
+-- unique for live rows and give every retained version its own identity.
+ALTER TABLE {schema}.session
+    ADD COLUMN id UUID NOT NULL DEFAULT gen_random_uuid(),
+    ADD COLUMN capture_digest BYTEA UNIQUE,
+    ADD COLUMN summary JSON,
+    ADD COLUMN otlp_envelope JSON,
+    ADD CONSTRAINT session_capture_complete CHECK (
+        capture_digest IS NULL OR (summary IS NOT NULL AND otlp_envelope IS NOT NULL)
+    );
+
+ALTER TABLE {schema}.session_event ADD COLUMN session_ref UUID;
+UPDATE {schema}.session_event e SET session_ref = s.id
+    FROM {schema}.session s WHERE e.session_id = s.session_id;
+-- Fail before removing the original link if any event did not match.
+ALTER TABLE {schema}.session_event ALTER COLUMN session_ref SET NOT NULL;
+ALTER TABLE {schema}.session_event DROP COLUMN session_id;
+
+ALTER TABLE {schema}.session DROP CONSTRAINT session_pkey, ADD PRIMARY KEY (id);
+CREATE UNIQUE INDEX session_live_name ON {schema}.session(session_id) WHERE capture_digest IS NULL;
+ALTER TABLE {schema}.session_event ADD FOREIGN KEY (session_ref)
+    REFERENCES {schema}.session(id) ON DELETE CASCADE;
+CREATE INDEX session_event_ref_idx ON {schema}.session_event(session_ref, event_id);
 
 CREATE TABLE IF NOT EXISTS {schema}.annotation_queue (
     queue_id   UUID        PRIMARY KEY,
@@ -10,19 +31,16 @@ CREATE TABLE IF NOT EXISTS {schema}.annotation_queue (
 CREATE TABLE IF NOT EXISTS {schema}.annotation_queue_item (
     item_id      UUID        PRIMARY KEY,
     queue_id     UUID        NOT NULL REFERENCES {schema}.annotation_queue(queue_id) ON DELETE CASCADE,
-    session_id   TEXT        NOT NULL,
-    primary_trace_id TEXT    NOT NULL,
-    summary      JSON        NOT NULL,
-    session_gzip BYTEA       NOT NULL,
-    trace_gzip   BYTEA       NOT NULL,
+    session_ref  UUID        NOT NULL REFERENCES {schema}.session(id) ON DELETE RESTRICT,
     label        TEXT        CHECK (label IN ('looks_correct', 'doesnt_look_correct')),
     comment      TEXT        NOT NULL DEFAULT '',
     annotated_at TIMESTAMPTZ,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT annotation_queue_item_annotated CHECK ((label IS NULL) = (annotated_at IS NULL)),
-    CONSTRAINT annotation_queue_item_session UNIQUE (queue_id, session_id),
-    CONSTRAINT annotation_queue_item_trace UNIQUE (queue_id, primary_trace_id)
+    CONSTRAINT annotation_queue_item_session UNIQUE (queue_id, session_ref)
 );
+
+CREATE INDEX annotation_queue_item_ref_idx ON {schema}.annotation_queue_item(session_ref);
 
 -- The annotations a run was scored with. A copy, so the run keeps them when its queue changes or is deleted.
 

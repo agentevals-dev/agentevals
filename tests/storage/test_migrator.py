@@ -178,3 +178,59 @@ class TestMigratorLive:
         await migrator.force(version=1)
         status = await migrator.status()
         assert status.dirty is False
+
+
+@pytest.mark.skipif(not os.environ.get("AGENTEVALS_TEST_DATABASE_URL"), reason="requires disposable Postgres")
+async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
+    import asyncpg
+
+    from agentevals.storage.repos.postgres import PostgresSessionRepository
+    from agentevals.streaming.session import TraceSession
+
+    schema = "agentevals_test_session_upgrade"
+    dsn = os.environ["AGENTEVALS_TEST_DATABASE_URL"]
+    migrator = Migrator(dsn=dsn, schema=schema, lock_timeout_s=10)
+    conn = await asyncpg.connect(dsn)
+    try:
+        for migration in discover_migrations()[:2]:
+            await conn.execute(_apply_schema(migration.up_sql, schema))
+        await migrator.force(version=2)
+        await conn.execute(f"""
+            INSERT INTO {schema}.session(session_id,trace_id,source,metadata)
+            VALUES ('demo','t1','otlp','{{"key":1}}'), ('other','t2','api','{{}}');
+            INSERT INTO {schema}.session_event(session_id, kind, payload)
+            VALUES ('other','span','{{}}'), ('demo','log','{{"v":2}}');
+            INSERT INTO {schema}.run(run_id,status,approach,spec)
+            VALUES (gen_random_uuid(),'succeeded','trace_replay','{{}}');
+            INSERT INTO {schema}.result(result_id,run_id,eval_set_item_id,eval_set_item_name,evaluator_name,evaluator_type,status)
+            SELECT 'r',run_id,'i','n','judge','builtin','passed' FROM {schema}.run;
+        """)
+        original_events = await conn.fetch(
+            f"SELECT event_id,session_id,kind,payload,received_at FROM {schema}.session_event ORDER BY event_id"
+        )
+        original_sessions = await conn.fetch(f"SELECT * FROM {schema}.session ORDER BY session_id")
+        original_runs = await conn.fetch(f"SELECT * FROM {schema}.run")
+        original_results = await conn.fetch(f"SELECT * FROM {schema}.result")
+        assert await migrator.up() == [3]
+        assert await migrator.up() == []
+        rows = await conn.fetch(f"""SELECT e.event_id, s.session_id, e.kind, e.payload, e.received_at
+            FROM {schema}.session s JOIN {schema}.session_event e ON e.session_ref=s.id ORDER BY e.event_id""")
+        assert rows == original_events
+        columns = ", ".join(original_sessions[0].keys())
+        assert await conn.fetch(f"SELECT {columns} FROM {schema}.session ORDER BY session_id") == original_sessions
+        assert await conn.fetch(f"SELECT * FROM {schema}.run") == original_runs
+        assert await conn.fetch(f"SELECT * FROM {schema}.result") == original_results
+        sessions = PostgresSessionRepository(conn, schema)
+        assert (await sessions.get("demo")).metadata == {"key": 1}
+        await sessions.upsert(TraceSession(session_id="demo", trace_id="changed", eval_set_id=None))
+        assert (await sessions.get("demo")).trace_id == "changed"
+        await migrator.down(steps=1)
+        assert (
+            await conn.fetch(
+                f"SELECT event_id,session_id,kind,payload,received_at FROM {schema}.session_event ORDER BY event_id"
+            )
+            == original_events
+        )
+    finally:
+        await conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        await conn.close()

@@ -232,7 +232,12 @@ class Migrator:
                             # A missing table already reads back as "nothing applied".
                             if next_version is not None or await self._tracking_table_exists(conn):
                                 await self._write_status(conn, next_version, dirty=False)
-                    except Exception:
+                    except Exception as exc:
+                        # A deliberate data-preservation refusal rolls back before any DDL.
+                        if getattr(exc, "sqlstate", None) == "AE003":
+                            async with conn.transaction():
+                                await self._write_status(conn, version, dirty=False)
+                            raise
                         logger.exception(
                             "Down migration %06d_%s failed; schema_migrations left dirty", m.version, m.name
                         )

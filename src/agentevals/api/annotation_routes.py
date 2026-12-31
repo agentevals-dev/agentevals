@@ -1,13 +1,12 @@
 """HTTP router for annotation queues.
 
-Queues live in Postgres when it is configured, otherwise in process memory. An item keeps a copy
-of its session, so a queue stays readable and evaluable after the live session is gone.
+Queues live in Postgres when it is configured, otherwise in process memory. Items reference retained
+sessions, so a queue stays readable and evaluable after the live session is gone.
 """
 
 from __future__ import annotations
 
 import asyncio
-import gzip
 import json
 from datetime import datetime, timezone
 from typing import Annotated, Any
@@ -15,8 +14,10 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
+from google.protobuf import json_format
 from pydantic import AwareDatetime, Field, StringConstraints
 
+from ..genai.extract import extract_conversation
 from ..loader.auto import load_traces_from_obj
 from ..storage.models import Annotation, AnnotationLabel, AnnotationQueue, AnnotationQueueItem
 from ..storage.repos import AnnotationConflict, AnnotationRepository, AnnotationStorageFull
@@ -25,6 +26,8 @@ from .dependencies import require_trace_manager
 from .models import CamelModel, CreateEvalSetData, StandardResponse
 from .queue_items import ItemRefused, Refusal, add_session
 from .streaming_routes import eval_set_data
+from .v1alpha1 import views_pb2
+from .views import turn_view
 
 annotation_router = APIRouter(prefix="/annotation-queues", tags=["annotations"])
 
@@ -171,26 +174,35 @@ async def annotate_item(
     return StandardResponse(data=_item_data(item))
 
 
-async def _trace_document(queue_id: UUID, item_id: UUID, repo: AnnotationRepository) -> bytes:
-    trace = await repo.get_trace(queue_id, item_id)
-    if trace is None:
+async def _capture(queue_id: UUID, item_id: UUID, repo: AnnotationRepository) -> tuple[str, bytes]:
+    capture = await repo.get_capture(queue_id, item_id)
+    if capture is None:
         raise _not_found("item", item_id)
-    return await asyncio.to_thread(gzip.decompress, trace)
+    return capture
+
+
+def _render_session(summary: str, document: bytes) -> str:
+    view = views_pb2.Session()
+    json_format.Parse(summary, view.summary)
+    traces = load_traces_from_obj(json.loads(document))
+    spans = {(s.trace_id, s.span_id): s for trace in traces for s in trace.spans.values()}
+    conversation = extract_conversation(traces, view.summary.id)
+    view.turns.extend(turn_view(turn, spans) for turn in conversation.turns)
+    return json_format.MessageToJson(view, indent=None)
 
 
 @annotation_router.get("/{queue_id}/items/{item_id}/session")
 async def get_item_session(queue_id: UUID, item_id: UUID, repo: AnnotationRepository = Depends(_repo)):
-    """The saved session with its turns, as protojson ``agentevals.api.v1alpha1.Session``."""
-    session = await repo.get_session(queue_id, item_id)
-    if session is None:
-        raise _not_found("item", item_id)
-    return Response(content=await asyncio.to_thread(gzip.decompress, session), media_type="application/json")
+    """Render the saved turns using the same view builder as live sessions."""
+    capture = await _capture(queue_id, item_id, repo)
+    return Response(content=await asyncio.to_thread(_render_session, *capture), media_type="application/json")
 
 
 @annotation_router.get("/{queue_id}/items/{item_id}/trace")
 async def get_item_trace(queue_id: UUID, item_id: UUID, repo: AnnotationRepository = Depends(_repo)):
     """The saved session as one OTLP/JSON document, ready to upload for evaluation."""
-    return Response(content=await _trace_document(queue_id, item_id, repo), media_type="application/json")
+    _, document = await _capture(queue_id, item_id, repo)
+    return Response(content=document, media_type="application/json")
 
 
 @annotation_router.post("/{queue_id}/items/{item_id}/eval-set", response_model=StandardResponse[CreateEvalSetData])
@@ -198,7 +210,7 @@ async def create_item_eval_set(
     queue_id: UUID, item_id: UUID, payload: ItemEvalSetRequest, repo: AnnotationRepository = Depends(_repo)
 ):
     """An eval set that takes the saved session as the golden run."""
-    document = await _trace_document(queue_id, item_id, repo)
+    _, document = await _capture(queue_id, item_id, repo)
     data = await asyncio.to_thread(
         lambda: eval_set_data(load_traces_from_obj(json.loads(document)), str(item_id), payload.eval_set_id)
     )

@@ -8,12 +8,14 @@ query or transaction.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from ..captures import capture_digest, join_document, split_document
 from ..models import (
     Annotation,
     AnnotationQueue,
@@ -45,7 +47,7 @@ def _row_to_session(row: "asyncpg.Record") -> "TraceSession":
         started_at=row["started_at"],
         is_complete=row["is_complete"],
         completed_at=row["completed_at"],
-        metadata=dict(row["metadata"]) if row["metadata"] else {},
+        metadata=json.loads(row["metadata"]) if isinstance(row["metadata"], str) else dict(row["metadata"]),
         source=row["source"],
         has_root_span=row["has_root_span"],
         trace_ids=set(row["trace_ids"] or []),
@@ -107,7 +109,9 @@ class PostgresSessionRepository:
         return f'"{self._schema}".session'
 
     async def get(self, session_id: str) -> "TraceSession | None":
-        row = await self._pool.fetchrow(f"SELECT * FROM {self._t} WHERE session_id = $1", session_id)
+        row = await self._pool.fetchrow(
+            f"SELECT * FROM {self._t} WHERE session_id = $1 AND capture_digest IS NULL", session_id
+        )
         return _row_to_session(row) if row else None
 
     async def upsert(self, session: "TraceSession") -> None:
@@ -117,7 +121,7 @@ class PostgresSessionRepository:
                 (session_id, trace_id, trace_ids, eval_set_id, source, is_complete,
                  has_root_span, metadata, started_at, completed_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, now())
-            ON CONFLICT (session_id) DO UPDATE SET
+            ON CONFLICT (session_id) WHERE capture_digest IS NULL DO UPDATE SET
                 trace_id     = EXCLUDED.trace_id,
                 trace_ids    = EXCLUDED.trace_ids,
                 eval_set_id  = EXCLUDED.eval_set_id,
@@ -142,15 +146,16 @@ class PostgresSessionRepository:
         )
 
     async def delete(self, session_id: str) -> None:
-        await self._pool.execute(f"DELETE FROM {self._t} WHERE session_id = $1", session_id)
+        await self._pool.execute(f"DELETE FROM {self._t} WHERE session_id = $1 AND capture_digest IS NULL", session_id)
 
     async def list_all(self) -> "list[TraceSession]":
-        rows = await self._pool.fetch(f"SELECT * FROM {self._t} ORDER BY started_at DESC")
+        rows = await self._pool.fetch(f"SELECT * FROM {self._t} WHERE capture_digest IS NULL ORDER BY started_at DESC")
         return [_row_to_session(r) for r in rows]
 
     async def find_by_trace_id(self, trace_id: str) -> "TraceSession | None":
         row = await self._pool.fetchrow(
-            f"SELECT * FROM {self._t} WHERE $1 = ANY(trace_ids) OR trace_id = $1 ORDER BY started_at DESC LIMIT 1",
+            f"SELECT * FROM {self._t} WHERE capture_digest IS NULL "
+            "AND ($1 = ANY(trace_ids) OR trace_id = $1) ORDER BY started_at DESC LIMIT 1",
             trace_id,
         )
         return _row_to_session(row) if row else None
@@ -411,7 +416,10 @@ class PostgresResultRepository:
         await self._pool.execute(f"DELETE FROM {self._t} WHERE run_id = $1", run_id)
 
 
-_ITEM_COLUMNS = "item_id, queue_id, session_id, primary_trace_id, summary, label, comment, annotated_at, created_at"
+_ITEM_COLUMNS = """
+    i.item_id, i.queue_id, s.session_id, s.trace_id AS primary_trace_id, s.summary,
+    i.label, i.comment, i.annotated_at, i.created_at
+"""
 
 
 def _row_to_item(row: "asyncpg.Record") -> AnnotationQueueItem:
@@ -432,8 +440,12 @@ def _row_to_item(row: "asyncpg.Record") -> AnnotationQueueItem:
 class PostgresAnnotationRepository:
     def __init__(self, pool: "asyncpg.Pool", schema: str) -> None:
         self._pool = pool
+        self._schema = schema
         self._queues = f'"{schema}".annotation_queue'
         self._items = f'"{schema}".annotation_queue_item'
+        self._sessions = f'"{schema}".session'
+        self._events = f'"{schema}".session_event'
+        self._members = f"{self._items} i JOIN {self._sessions} s ON s.id = i.session_ref"
         self._run_annotations = f'"{schema}".run_annotation'
 
     async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue:
@@ -449,10 +461,10 @@ class PostgresAnnotationRepository:
         rows = await self._pool.fetch(
             f"""
             SELECT q.*, ARRAY(
-                       SELECT i.session_id FROM {self._items} i
+                       SELECT s.session_id FROM {self._members}
                         WHERE i.queue_id = q.queue_id ORDER BY i.created_at, i.item_id
                    ) AS session_ids, ARRAY(
-                       SELECT i.primary_trace_id FROM {self._items} i
+                       SELECT s.trace_id FROM {self._members}
                         WHERE i.queue_id = q.queue_id ORDER BY i.created_at, i.item_id
                    ) AS primary_trace_ids
               FROM {self._queues} q
@@ -462,45 +474,103 @@ class PostgresAnnotationRepository:
         return [AnnotationQueue(**dict(r)) for r in rows]
 
     async def delete_queue(self, queue_id: UUID) -> bool:
-        return await self._pool.execute(f"DELETE FROM {self._queues} WHERE queue_id = $1", queue_id) == "DELETE 1"
+        return await self._remove(queue_id, None)
 
-    async def add_item(
-        self, item: AnnotationQueueItem, session_gzip: bytes, trace_gzip: bytes
-    ) -> AnnotationQueueItem | None:
-        import asyncpg
+    async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool:
+        return await self._remove(queue_id, item_id)
 
-        try:
-            row = await self._pool.fetchrow(
-                f"""
-                INSERT INTO {self._items}
-                    (item_id, queue_id, session_id, primary_trace_id, summary, session_gzip, trace_gzip, created_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                ON CONFLICT DO NOTHING
-                RETURNING {_ITEM_COLUMNS}
-                """,
+    async def _remove(self, queue_id: UUID, item_id: UUID | None) -> bool:
+        async with self._pool.acquire() as conn, conn.transaction():
+            if not await conn.fetchval(f"SELECT 1 FROM {self._queues} WHERE queue_id=$1 FOR UPDATE", queue_id):
+                return False
+            # Lock shared sessions in a stable order. A concurrent attach or last
+            # detach must finish before the next statement counts remaining links.
+            refs = await conn.fetch(
+                f"""SELECT s.id FROM {self._members}
+                    WHERE i.queue_id=$1 AND ($2::uuid IS NULL OR i.item_id=$2)
+                    ORDER BY s.id FOR UPDATE OF s""",
+                queue_id,
+                item_id,
+            )
+            if item_id is None:
+                await conn.execute(f"DELETE FROM {self._queues} WHERE queue_id=$1", queue_id)
+            elif refs:
+                await conn.execute(f"DELETE FROM {self._items} WHERE queue_id=$1 AND item_id=$2", queue_id, item_id)
+            else:
+                return False
+            await conn.execute(
+                f"""DELETE FROM {self._sessions} s
+                    WHERE s.id=ANY($1::uuid[]) AND s.capture_digest IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM {self._items} WHERE session_ref=s.id)""",
+                [row["id"] for row in refs],
+            )
+            return True
+
+    async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
+        digest = capture_digest(item, document)
+        envelope, events = await asyncio.to_thread(split_document, document)
+        async with self._pool.acquire() as conn, conn.transaction():
+            # Serialize membership checks for this queue, including reused names
+            # and traces that have been assigned another session name.
+            if not await conn.fetchval(f"SELECT 1 FROM {self._queues} WHERE queue_id=$1 FOR UPDATE", item.queue_id):
+                return None
+            row = await conn.fetchrow(
+                f"""SELECT {_ITEM_COLUMNS} FROM {self._members}
+                    WHERE i.queue_id = $1 AND (s.session_id = $2 OR s.trace_id = $3)
+                    ORDER BY i.created_at, i.item_id LIMIT 1""",
+                item.queue_id,
+                item.session_id,
+                item.primary_trace_id,
+            )
+            if row:
+                return _row_to_item(row)
+            ref = await self._retain(conn, item, digest, envelope, events)
+            await conn.execute(
+                f"""INSERT INTO {self._items} (item_id, queue_id, session_ref, created_at)
+                    VALUES ($1, $2, $3, $4)""",
                 item.item_id,
                 item.queue_id,
-                item.session_id,
-                item.primary_trace_id,
-                item.summary,
-                session_gzip,
-                trace_gzip,
+                ref,
                 item.created_at,
             )
-        except asyncpg.ForeignKeyViolationError:
-            return None
-        if row is None:
-            row = await self._pool.fetchrow(
-                f"""
-                SELECT {_ITEM_COLUMNS} FROM {self._items}
-                 WHERE queue_id = $1 AND (session_id = $2 OR primary_trace_id = $3)
-                 ORDER BY created_at, item_id LIMIT 1
-                """,
-                item.queue_id,
-                item.session_id,
-                item.primary_trace_id,
+            return item
+
+    async def _retain(
+        self,
+        conn: "asyncpg.Connection",
+        item: AnnotationQueueItem,
+        digest: bytes,
+        envelope: str,
+        events: list[tuple[str, str]],
+    ) -> UUID:
+        candidate = uuid4()
+        summary = json.loads(item.summary)
+        started = summary.get("startedAt")
+        ref = await conn.fetchval(
+            f"""INSERT INTO {self._sessions}
+                (id, session_id, trace_id, trace_ids, eval_set_id, source, is_complete,
+                 started_at, capture_digest, summary, otlp_envelope)
+                VALUES ($1, $2, $3, $4, $5, 'otlp', true, $6, $7, $8, $9)
+                ON CONFLICT (capture_digest) DO UPDATE SET capture_digest=EXCLUDED.capture_digest
+                RETURNING id""",
+            candidate,
+            item.session_id,
+            item.primary_trace_id,
+            summary.get("traceIds", [item.primary_trace_id]),
+            summary.get("evalSetId"),
+            datetime.fromisoformat(started.replace("Z", "+00:00")) if started else item.created_at,
+            digest,
+            item.summary,
+            envelope,
+        )
+        if ref == candidate:
+            await conn.copy_records_to_table(
+                "session_event",
+                schema_name=self._schema,
+                columns=("session_ref", "kind", "payload"),
+                records=((ref, kind, payload) for kind, payload in events),
             )
-        return _row_to_item(row) if row else None
+        return ref
 
     async def list_items(
         self, queue_id: UUID, *, limit: int, after: tuple[datetime, UUID] | None = None
@@ -508,9 +578,9 @@ class PostgresAnnotationRepository:
         created_at, item_id = after or (None, None)
         rows = await self._pool.fetch(
             f"""
-            SELECT {_ITEM_COLUMNS} FROM {self._items}
-             WHERE queue_id = $1 AND ($3::timestamptz IS NULL OR (created_at, item_id) > ($3, $4::uuid))
-             ORDER BY created_at, item_id LIMIT $2
+            SELECT {_ITEM_COLUMNS} FROM {self._members}
+             WHERE i.queue_id = $1 AND ($3::timestamptz IS NULL OR (i.created_at, i.item_id) > ($3, $4::uuid))
+             ORDER BY i.created_at, i.item_id LIMIT $2
             """,
             queue_id,
             limit,
@@ -521,23 +591,29 @@ class PostgresAnnotationRepository:
             return None
         return [_row_to_item(r) for r in rows]
 
-    async def get_session(self, queue_id: UUID, item_id: UUID) -> bytes | None:
-        return await self._pool.fetchval(
-            f"SELECT session_gzip FROM {self._items} WHERE queue_id = $1 AND item_id = $2", queue_id, item_id
-        )
-
-    async def get_trace(self, queue_id: UUID, item_id: UUID) -> bytes | None:
-        return await self._pool.fetchval(
-            f"SELECT trace_gzip FROM {self._items} WHERE queue_id = $1 AND item_id = $2", queue_id, item_id
-        )
+    async def get_capture(self, queue_id: UUID, item_id: UUID) -> tuple[str, bytes] | None:
+        async with self._pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+            row = await conn.fetchrow(
+                f"""SELECT s.id, s.summary, s.otlp_envelope FROM {self._members}
+                    WHERE i.queue_id=$1 AND i.item_id=$2""",
+                queue_id,
+                item_id,
+            )
+            if row is None:
+                return None
+            events = await conn.fetch(
+                f"SELECT kind, payload FROM {self._events} WHERE session_ref=$1 ORDER BY event_id", row["id"]
+            )
+        return row["summary"], await asyncio.to_thread(join_document, row["otlp_envelope"], events)
 
     async def annotate(
         self, queue_id: UUID, item_id: UUID, annotation: Annotation, replaces: datetime | None
     ) -> AnnotationQueueItem | None:
         row = await self._pool.fetchrow(
             f"""
-            UPDATE {self._items} SET label = $3, comment = $4, annotated_at = $5
-             WHERE queue_id = $1 AND item_id = $2 AND annotated_at IS NOT DISTINCT FROM $6
+            UPDATE {self._items} i SET label = $3, comment = $4, annotated_at = $5
+             FROM {self._sessions} s WHERE i.session_ref=s.id AND i.queue_id = $1 AND i.item_id = $2
+               AND annotated_at IS NOT DISTINCT FROM $6
             RETURNING {_ITEM_COLUMNS}
             """,
             queue_id,
@@ -550,24 +626,18 @@ class PostgresAnnotationRepository:
         if row:
             return _row_to_item(row)
         current = await self._pool.fetchrow(
-            f"SELECT {_ITEM_COLUMNS} FROM {self._items} WHERE queue_id = $1 AND item_id = $2", queue_id, item_id
+            f"SELECT {_ITEM_COLUMNS} FROM {self._members} WHERE i.queue_id = $1 AND i.item_id = $2", queue_id, item_id
         )
         if current is None:
             return None
         raise AnnotationConflict(_row_to_item(current))
 
-    async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool:
-        status = await self._pool.execute(
-            f"DELETE FROM {self._items} WHERE queue_id = $1 AND item_id = $2", queue_id, item_id
-        )
-        return status == "DELETE 1"
-
     async def list_annotations(self, queue_id: UUID, item_ids: list[UUID] | None = None) -> list[RunAnnotation]:
         rows = await self._pool.fetch(
             f"""
-            SELECT primary_trace_id AS trace_id, session_id, label, comment, annotated_at FROM {self._items}
+            SELECT s.trace_id, s.session_id, i.label, i.comment, i.annotated_at FROM {self._members}
              WHERE queue_id = $1 AND label IS NOT NULL AND ($2::uuid[] IS NULL OR item_id = ANY($2::uuid[]))
-             ORDER BY created_at, item_id
+             ORDER BY i.created_at, i.item_id
             """,
             queue_id,
             item_ids,

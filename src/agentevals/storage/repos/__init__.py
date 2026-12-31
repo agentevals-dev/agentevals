@@ -16,8 +16,8 @@ if False:  # for type checking only — avoids circular import at runtime
 class SessionRepository(Protocol):
     """Tracks streaming TraceSession metadata.
 
-    Spans and logs themselves stay in process in the live manager; only the
-    session lifecycle row is persisted.
+    Only mutable lifecycle rows are visible here. The annotation repository
+    owns retained versions and their events, which may share a live name.
     """
 
     async def get(self, session_id: str) -> "TraceSession | None": ...
@@ -87,9 +87,7 @@ class AnnotationRepository(Protocol):
         """Oldest first, with the session and primary trace ids each queue holds, in item order."""
 
     async def delete_queue(self, queue_id: UUID) -> bool: ...
-    async def add_item(
-        self, item: AnnotationQueueItem, session_gzip: bytes, trace_gzip: bytes
-    ) -> AnnotationQueueItem | None:
+    async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
         """Insert the item. If the queue already holds its session id or primary trace id, returns that item unchanged.
         ``None`` when the queue does not exist."""
 
@@ -99,8 +97,9 @@ class AnnotationRepository(Protocol):
         """Ordered by ``(created_at, item_id)``, starting after the ``after`` key. ``None`` when the queue
         does not exist."""
 
-    async def get_session(self, queue_id: UUID, item_id: UUID) -> bytes | None: ...
-    async def get_trace(self, queue_id: UUID, item_id: UUID) -> bytes | None: ...
+    async def get_capture(self, queue_id: UUID, item_id: UUID) -> tuple[str, bytes] | None:
+        """Saved protojson summary and OTLP document, scoped to a queue membership."""
+
     async def annotate(
         self, queue_id: UUID, item_id: UUID, annotation: Annotation, replaces: datetime | None
     ) -> AnnotationQueueItem | None:

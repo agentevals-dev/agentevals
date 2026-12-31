@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import gzip
 import hashlib
 import json
 import logging
@@ -57,8 +56,8 @@ async def snapshot_labels(
         uploaded = {await asyncio.to_thread(_file_digest, p) for p in trace_paths}
         unchanged = []
         for item_id in dict.fromkeys(source.item_ids):
-            saved = await repo.get_trace(source.queue_id, item_id)
-            if saved is not None and await asyncio.to_thread(_gzip_digest, saved) in uploaded:
+            saved = await repo.get_capture(source.queue_id, item_id)
+            if saved is not None and hashlib.sha256(saved[1]).digest() in uploaded:
                 unchanged.append(item_id)
         return await repo.list_annotations(source.queue_id, unchanged)
     except Exception:
@@ -78,7 +77,3 @@ def _file_digest(path: str) -> bytes:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             digest.update(chunk)
     return digest.digest()
-
-
-def _gzip_digest(data: bytes) -> bytes:
-    return hashlib.sha256(gzip.decompress(data)).digest()

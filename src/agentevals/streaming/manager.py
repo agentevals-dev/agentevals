@@ -30,7 +30,7 @@ from google.protobuf import json_format
 from ..api.models import SessionInfo
 from ..api.v1alpha1 import sessions_pb2
 from ..api.views import SessionFacts, session_view
-from ..genai.extract import conversation_from_turns, extract_turns
+from ..genai.extract import conversation_from_turns, extract_conversation, extract_turns
 from ..genai.grouping import SESSION_NAME
 from ..genai.model import Conversation, Turn
 from ..genai.routing import GenAIRoutingPolicy
@@ -85,8 +85,8 @@ def _traces(snapshots: Iterable[TraceSnapshot]) -> list[Trace]:
     return _built(snapshots)[0]
 
 
-def _document(session_id: str, snapshots: Iterable[TraceSnapshot]) -> dict:
-    document = encode_traces(*_built(snapshots))
+def _document(session_id: str, traces: list[Trace], extra_logs: list[LogRecord]) -> dict:
+    document = encode_traces(traces, extra_logs)
     stamp = {"key": SESSION_NAME, "value": {"stringValue": session_id}}
     for group in (*document.get("resourceSpans", []), *document.get("resourceLogs", [])):
         resource = group.setdefault("resource", {})
@@ -97,11 +97,10 @@ def _document(session_id: str, snapshots: Iterable[TraceSnapshot]) -> dict:
 
 @dataclass(frozen=True, slots=True)
 class SessionCapture:
-    """A session copy that outlives the live store: protojson summary and ``Session``, and OTLP/JSON bytes."""
+    """A session copy that outlives the live store: protojson summary and OTLP/JSON bytes."""
 
     summary: str
     primary_trace_id: str
-    view: bytes
     document: bytes
 
 
@@ -298,21 +297,24 @@ class LiveManager:
     def session_document(self, session: LiveSession | str) -> dict:
         """The session as one OTLP/JSON document, every resource stamped with ``agentevals.session_name``."""
         session_id = session if isinstance(session, str) else session.session_id
-        return _document(session_id, self.store.snapshot(session_id))
+        return _document(session_id, *_built(self.store.snapshot(session_id)))
 
     async def capture(self, session: LiveSession) -> SessionCapture:
         """The session's view and export, both from one snapshot."""
         facts = session_facts(session)
         return await asyncio.to_thread(self._capture, facts, self.store.snapshot(session.session_id))
 
-    def _capture(self, facts: SessionFacts, snapshots: list[TraceSnapshot]) -> SessionCapture:
-        conversation, spans = self._conversation(facts.session_id, snapshots)
-        view = session_view(facts, conversation, spans)
+    @staticmethod
+    def _capture(facts: SessionFacts, snapshots: list[TraceSnapshot]) -> SessionCapture:
+        # A capture can outlive eviction. Never read or repopulate the live trace cache here.
+        traces, extra_logs = _built(snapshots)
+        conversation = extract_conversation(traces, facts.session_id)
+        spans = {(s.trace_id, s.span_id): s for trace in traces for s in trace.spans.values()}
+        view = session_view(facts, conversation, spans, include_turns=False)
         return SessionCapture(
             summary=json_format.MessageToJson(view.summary, indent=None),
-            primary_trace_id=view.summary.trace_ids[0] if view.summary.trace_ids else "",
-            view=json_format.MessageToJson(view, indent=None).encode(),
-            document=json.dumps(_document(facts.session_id, snapshots)).encode(),
+            primary_trace_id=conversation.trace_ids[0] if conversation.trace_ids else "",
+            document=json.dumps(_document(facts.session_id, traces, extra_logs)).encode(),
         )
 
     # ------------------------------------------------------------ ingest

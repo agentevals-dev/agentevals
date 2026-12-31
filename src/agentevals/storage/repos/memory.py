@@ -9,10 +9,13 @@ this code replaces.
 from __future__ import annotations
 
 import asyncio
+import gzip
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from ..captures import capture_digest
 from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
 from . import AnnotationConflict, AnnotationStorageFull, Repos
 
@@ -163,13 +166,20 @@ class MemoryResultRepository:
 MAX_ANNOTATION_BYTES = 256 * 1024 * 1024
 
 
+@dataclass
+class _Retained:
+    document_gzip: bytes
+    references: int = 0
+
+
 class MemoryAnnotationRepository:
     """Holds at most ``max_bytes`` of session copies."""
 
     def __init__(self, max_bytes: int = MAX_ANNOTATION_BYTES) -> None:
         self._max_bytes = max_bytes
         self._queues: dict[UUID, AnnotationQueue] = {}
-        self._items: dict[UUID, dict[UUID, tuple[AnnotationQueueItem, bytes, bytes]]] = {}
+        self._items: dict[UUID, dict[UUID, tuple[AnnotationQueueItem, bytes]]] = {}
+        self._captures: dict[bytes, _Retained] = {}
         self._runs: dict[UUID, list[RunAnnotation]] = {}
         self._lock = asyncio.Lock()
         # Bytes held by every stored item, kept up to date under the lock.
@@ -186,8 +196,8 @@ class MemoryAnnotationRepository:
             return [
                 q.model_copy(
                     update={
-                        "session_ids": [item.session_id for item, _, _ in self._items[i].values()],
-                        "primary_trace_ids": [item.primary_trace_id for item, _, _ in self._items[i].values()],
+                        "session_ids": [item.session_id for item, _ in self._items[i].values()],
+                        "primary_trace_ids": [item.primary_trace_id for item, _ in self._items[i].values()],
                     }
                 )
                 for i, q in self._queues.items()
@@ -195,24 +205,34 @@ class MemoryAnnotationRepository:
 
     async def delete_queue(self, queue_id: UUID) -> bool:
         async with self._lock:
-            self._held -= sum(_entry_size(e) for e in self._items.pop(queue_id, {}).values())
+            for entry in self._items.pop(queue_id, {}).values():
+                self._release(*entry)
             return self._queues.pop(queue_id, None) is not None
 
-    async def add_item(
-        self, item: AnnotationQueueItem, session_gzip: bytes, trace_gzip: bytes
-    ) -> AnnotationQueueItem | None:
+    def _release(self, item: AnnotationQueueItem, key: bytes) -> None:
+        capture = self._captures[key]
+        self._held -= _size(item)
+        capture.references -= 1
+        if not capture.references:
+            self._held -= len(capture.document_gzip)
+            del self._captures[key]
+
+    async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
+        key = capture_digest(item, document)
+        compressed = await asyncio.to_thread(gzip.compress, document)
         async with self._lock:
             items = self._items.get(item.queue_id)
             if items is None:
                 return None
-            for existing, _, _ in items.values():
+            for existing, _ in items.values():
                 if existing.session_id == item.session_id or existing.primary_trace_id == item.primary_trace_id:
                     return existing
-            entry = (item, session_gzip, trace_gzip)
-            if self._held + _entry_size(entry) > self._max_bytes:
+            growth = _size(item) + (0 if key in self._captures else len(compressed))
+            if self._held + growth > self._max_bytes:
                 raise AnnotationStorageFull("annotation memory is full, delete a queue or configure Postgres")
-            items[item.item_id] = entry
-            self._held += _entry_size(entry)
+            self._captures.setdefault(key, _Retained(compressed)).references += 1
+            items[item.item_id] = (item, key)
+            self._held += growth
             return item
 
     async def list_items(
@@ -222,18 +242,17 @@ class MemoryAnnotationRepository:
             items = self._items.get(queue_id)
             if items is None:
                 return None
-            ordered = sorted((i for i, _, _ in items.values()), key=lambda i: (i.created_at, i.item_id))
+            ordered = sorted((i for i, _ in items.values()), key=lambda i: (i.created_at, i.item_id))
             return [i for i in ordered if after is None or (i.created_at, i.item_id) > after][:limit]
 
-    async def get_session(self, queue_id: UUID, item_id: UUID) -> bytes | None:
+    async def get_capture(self, queue_id: UUID, item_id: UUID) -> tuple[str, bytes] | None:
         async with self._lock:
             entry = self._items.get(queue_id, {}).get(item_id)
-            return entry[1] if entry else None
-
-    async def get_trace(self, queue_id: UUID, item_id: UUID) -> bytes | None:
-        async with self._lock:
-            entry = self._items.get(queue_id, {}).get(item_id)
-            return entry[2] if entry else None
+            if entry is None:
+                return None
+            item, key = entry
+            compressed = self._captures[key].document_gzip
+        return item.summary, await asyncio.to_thread(gzip.decompress, compressed)
 
     async def annotate(
         self, queue_id: UUID, item_id: UUID, annotation: Annotation, replaces: datetime | None
@@ -249,14 +268,14 @@ class MemoryAnnotationRepository:
             if self._held + growth > self._max_bytes:
                 raise AnnotationStorageFull("annotation memory is full, delete a queue or configure Postgres")
             self._held += growth
-            self._items[queue_id][item_id] = (item, *entry[1:])
+            self._items[queue_id][item_id] = (item, entry[1])
             return item
 
     async def delete_item(self, queue_id: UUID, item_id: UUID) -> bool:
         async with self._lock:
             entry = self._items.get(queue_id, {}).pop(item_id, None)
             if entry is not None:
-                self._held -= _entry_size(entry)
+                self._release(*entry)
             return entry is not None
 
     async def list_annotations(self, queue_id: UUID, item_ids: list[UUID] | None = None) -> list[RunAnnotation]:
@@ -265,7 +284,7 @@ class MemoryAnnotationRepository:
                 RunAnnotation(
                     **item.annotation.model_dump(), trace_id=item.primary_trace_id, session_id=item.session_id
                 )
-                for item, _, _ in self._items.get(queue_id, {}).values()
+                for item, _ in self._items.get(queue_id, {}).values()
                 if item.annotation and (item_ids is None or item.item_id in item_ids)
             ]
 
@@ -283,10 +302,6 @@ class MemoryAnnotationRepository:
     async def list_run_annotations(self, run_id: UUID) -> list[RunAnnotation]:
         async with self._lock:
             return sorted(self._runs.get(run_id, []), key=lambda a: (a.trace_id, a.session_id))
-
-
-def _entry_size(entry: tuple[AnnotationQueueItem, bytes, bytes]) -> int:
-    return _size(entry[0]) + len(entry[1]) + len(entry[2])
 
 
 def _size(item: AnnotationQueueItem) -> int:

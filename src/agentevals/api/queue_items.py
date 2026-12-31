@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import gzip
 from enum import Enum
 from uuid import UUID, uuid4
 
@@ -57,8 +55,6 @@ async def add_session(
             Refusal.SESSION_TOO_LARGE,
             f"Session trace exceeds the {_MAX_UPLOAD_BYTES // 2**20} MB evaluation limit",
         )
-    session_gzip = await asyncio.to_thread(gzip.compress, capture.view)
-    trace_gzip = await asyncio.to_thread(gzip.compress, capture.document)
     item = AnnotationQueueItem(
         item_id=uuid4(),
         queue_id=queue_id,
@@ -66,24 +62,19 @@ async def add_session(
         primary_trace_id=capture.primary_trace_id,
         summary=capture.summary,
     )
-    stored = await repo.add_item(item, session_gzip, trace_gzip)
+    stored = await repo.add_item(item, capture.document)
     if stored is None:
         raise ItemRefused(Refusal.QUEUE_NOT_FOUND, f"queue {queue_id} not found")
     if stored.item_id == item.item_id:
         return stored, True
-    saved_view = await repo.get_session(queue_id, stored.item_id)
-    saved_trace = await repo.get_trace(queue_id, stored.item_id)
-    if saved_view is None or saved_trace is None:
-        raise ItemRefused(Refusal.ITEM_NOT_FOUND, f"item {stored.item_id} not found")
-    # Late logs can change the trace and leave the rendered view the same.
-    if await asyncio.to_thread(_differs, saved_view, capture.view, saved_trace, capture.document):
+    saved = await repo.get_capture(queue_id, stored.item_id)
+    if saved is None:
+        raise ItemRefused(Refusal.ITEM_NOT_FOUND, "Session no longer queued")
+    # A late log can change the exported trace without changing its summary.
+    if saved != (capture.summary, capture.document):
         raise ItemRefused(
             Refusal.DIFFERENT_COPY,
             f"The queue holds a different copy of session {stored.session_id!r}. "
             "Remove that item or use another queue.",
         )
     return stored, False
-
-
-def _differs(saved_view: bytes, view: bytes, saved_trace: bytes, trace: bytes) -> bool:
-    return gzip.decompress(saved_view) != view or gzip.decompress(saved_trace) != trace

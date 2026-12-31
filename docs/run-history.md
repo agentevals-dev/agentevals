@@ -97,7 +97,9 @@ Run detail is an *evaluation record*, not a full trace record. It faithfully sho
 
 ### Annotation queues
 
-An annotation queue stores a full copy of each session that you add to it. The copy includes the conversation, the prompts, the responses and the raw trace. With Postgres, the server keeps this data until you delete the item or the queue. With in-memory storage, the server loses all queues when it restarts.
+Adding a completed session to a queue retains its summary and trace, including any recorded prompts, responses and tool arguments. Queues that reference the same version share that data and keep independent labels. The server rebuilds the conversation from the saved spans and logs when you open it. Deleting the last queue item that references a version removes its saved trace. In-memory queues disappear on restart.
+
+**Postgres upgrade from 0.20.1.** Back up the database and stop older writers before migration 000003. Allow a maintenance window for rewriting the session and event tables. The migration gives existing sessions internal UUIDs and reconnects their events while preserving public session names, runs and results. Older writers depend on unique session names and cannot run alongside this schema. Verify the migration before resuming traffic. A downgrade to 000002 requires empty queues, no retained versions and no saved run annotations. Restore the backup if you need to revert after creating annotation data, accounting for any writes since the backup.
 
 When you score a queue, the server reads its annotations at the start of the evaluation. The run keeps a copy of the annotations for the sessions that it scored. If you change or delete the queue later, the run still shows these annotations.
 

@@ -378,7 +378,8 @@ class TelemetryStore:
         """The earliest span bearing trace, else the first member."""
         with_spans = [self.traces[t] for t in session.trace_ids if self.traces[t].has_spans]
         if with_spans:
-            return min(with_spans, key=lambda t: (t.start_time_unix_nano, t.trace_id)).trace_id
+            # Conversation extraction and evaluation keep arrival order for equal starts.
+            return min(with_spans, key=lambda t: t.start_time_unix_nano).trace_id
         return session.trace_ids[0] if session.trace_ids else ""
 
     def snapshot(self, session_id: str) -> list[TraceSnapshot]:

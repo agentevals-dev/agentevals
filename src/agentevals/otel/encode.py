@@ -8,6 +8,7 @@ scope objects they were decoded with, and every id is written as decoded: the ra
 from __future__ import annotations
 
 import base64
+import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -20,6 +21,10 @@ def any_value_to_json(value: Any) -> dict:
     if isinstance(value, int):
         return {"intValue": str(value)}
     if isinstance(value, float):
+        if math.isnan(value):
+            return {"doubleValue": "NaN"}
+        if math.isinf(value):
+            return {"doubleValue": "Infinity" if value > 0 else "-Infinity"}
         return {"doubleValue": value}
     if isinstance(value, str):
         return {"stringValue": value}

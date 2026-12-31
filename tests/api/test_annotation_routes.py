@@ -164,17 +164,13 @@ def test_running_missing_and_large_sessions_are_refused(client, mgr, queue, monk
     assert _add(client, queue).status_code == 413
 
 
-def test_a_session_without_a_trace_is_refused(client, mgr, queue, monkeypatch):
-    import dataclasses
-
-    _ingest(mgr, "s", "t1")
-    capture = mgr.capture
-
-    async def traceless(session):
-        return dataclasses.replace(await capture(session), primary_trace_id="")
-
-    monkeypatch.setattr(mgr, "capture", traceless)
+def test_a_session_without_a_trace_is_refused(client, mgr, queue):
+    logs = log_request([log_record(trace="only-logs")], named("s"))
+    asyncio.run(mgr.ingest_logs(decode_json_document(logs, strict=True)))
+    asyncio.run(_tick(mgr))
+    assert mgr.sessions["s"].is_complete
     assert _add(client, queue).status_code == 409
+    assert client.get(f"{queue}/items").json()["data"] == []
 
 
 @pytest.mark.parametrize(
@@ -254,9 +250,25 @@ def test_postgres_backend_keeps_items_across_app_restarts(monkeypatch, mgr):
             assert _add(client, queue).status_code == 200
             annotated = client.put(f"{path}/annotation", json={"label": "looks_correct"}).json()["data"]
             saved = [client.get(f"{path}/{part}").json() for part in ("session", "trace")]
+            assert saved[1] == mgr.session_document("s")
+            assert saved[0]["turns"][0]["answerText"] == "hi"
+            contents = client.get(f"{path}/trace").content
         with TestClient(create_app()) as client:
             assert client.get(f"{queue}/items").json()["data"] == [annotated]
             assert [client.get(f"{path}/{part}").json() for part in ("session", "trace")] == saved
+            assert client.get(f"{path}/trace").content == contents
+            response = client.post(
+                "/api/evaluate/stream",
+                files={"trace_files": ("s.json", contents, "application/json")},
+                data={
+                    "config": json.dumps({"evaluators": [{"name": "tool_trajectory_avg_score", "type": "builtin"}]}),
+                    "annotation_queue_id": queue.rsplit("/", 1)[1],
+                    "annotation_item_ids": json.dumps([annotated["itemId"]]),
+                },
+            )
+            done = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")][-1]
+            [label] = client.get(f"/api/runs/{done['result']['runId']}/annotations").json()["data"]
+            assert label["label"] == "looks_correct"
     finally:
         asyncio.run(drop_schema())
 
@@ -370,7 +382,7 @@ async def test_unreadable_queue_labels_do_not_stop_the_evaluation():
     class Counting:
         reads = 0
 
-        async def get_trace(self, *args):
+        async def get_capture(self, *args):
             Counting.reads += 1
 
         async def list_annotations(self, *args):
@@ -381,7 +393,7 @@ async def test_unreadable_queue_labels_do_not_stop_the_evaluation():
     assert Counting.reads == 1
 
     class Broken:
-        async def get_trace(self, *args):
+        async def get_capture(self, *args):
             raise RuntimeError("database gone")
 
     assert await run_labels.snapshot_labels(Broken(), run_labels.LabelSource(uuid4(), [uuid4()]), [], []) == []
@@ -438,3 +450,61 @@ def test_convert_names_a_saved_session_by_its_session_name(client, mgr, queue):
     converted = client.post("/api/convert", files={"trace_files": (f"trace_{item_id}.jsonl", trace)})
     [entry] = converted.json()["data"]["traces"]
     assert entry["metadata"]["sessionName"] == "s"
+
+
+def test_nonfinite_otlp_values_are_valid_in_saved_json(client, mgr, queue):
+    span = chat()
+    span["attributes"].append({"key": "nan", "value": {"doubleValue": "NaN"}})
+    body = request([span], named("s"))
+    body["resourceSpans"][0]["resource"]["attributes"].append({"key": "inf", "value": {"doubleValue": "Infinity"}})
+    asyncio.run(mgr.ingest_spans(decode_json_document(body, strict=True)))
+    asyncio.run(_tick(mgr))
+    item = _add(client, queue).json()["data"]
+    trace = client.get(f"{queue}/items/{item['itemId']}/trace").json()
+    json.dumps(trace, allow_nan=False)
+    assert _add(client, queue).status_code == 200
+
+
+def test_rebuilt_multitrace_conversation_matches_live_turns_after_eviction(client, mgr, queue):
+    from google.protobuf import json_format
+
+    from agentevals.streaming.manager import session_facts
+
+    _ingest(mgr, "s", "t1", inputs=[user("first")])
+    _ingest(mgr, "s", "t2", inputs=[user("next")], start=3000, end=4000)
+    facts = session_facts(mgr.sessions["s"])
+    live, _ = mgr._view("s", facts, mgr.store.snapshot("s"))
+    expected = json_format.MessageToDict(live.with_turns.upsert)
+    assert len(expected["turns"]) == 2
+    item = _add(client, queue).json()["data"]
+    mgr.store.remove_session("s")
+    assert client.get(f"{queue}/items/{item['itemId']}/session").json() == expected
+
+
+async def test_late_capture_cannot_supply_summary_for_reused_trace_id(mgr):
+    from agentevals.streaming.manager import session_facts
+
+    async def ingest(prompt):
+        body = request([chat(inputs=[user(prompt)])], named("s"))
+        await mgr.ingest_spans(decode_json_document(body, strict=True))
+        mgr.tick()
+
+    await ingest("old prompt")
+    facts = session_facts(mgr.sessions["s"])
+    snapshots = mgr.store.snapshot("s")
+    mgr.store.remove_session("s")
+    mgr._drain()
+    mgr._capture(facts, snapshots)
+    await ingest("new prompt")
+    captured = await mgr.capture(mgr.sessions["s"])
+    assert json.loads(captured.summary)["firstUserText"] == "new prompt"
+
+
+def test_listed_primary_trace_can_be_queued_when_start_times_tie(client, mgr, queue):
+    first, second = sorted(("t1", "t2"), key=tid, reverse=True)
+    _ingest(mgr, "s", first)
+    _ingest(mgr, "s", second)
+    [session] = client.get("/api/streaming/sessions").json()["data"]
+    added = client.post(f"{queue}/items", json={"sessionId": "s", "primaryTraceId": session["traceId"]})
+    assert added.status_code == 201
+    assert added.json()["data"]["primaryTraceId"] == session["traceId"] == tid(first)
