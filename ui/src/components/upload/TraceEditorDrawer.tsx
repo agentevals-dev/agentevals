@@ -92,7 +92,7 @@ export const TraceEditorDrawer: React.FC<TraceEditorDrawerProps> = ({ file, file
 
     const newFiles = [...state.traceFiles];
     newFiles[fileIndex] = newFile;
-    actions.setTraceFiles(newFiles);
+    actions.setTraceFiles(newFiles, 'edit');
 
     setDirty(false);
     if (state.annotationSource) {

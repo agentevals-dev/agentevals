@@ -278,6 +278,7 @@ export interface PerMetricSummary extends ResultCounts {
 // summary is a free-form dict on the backend, so its keys stay snake_case on
 // the wire (the camelCase alias generator only renames declared model fields).
 export interface RunSummary {
+  annotation_warning?: string;
   trace_count: number;
   result_counts: ResultCounts;
   per_metric?: Record<string, PerMetricSummary>;

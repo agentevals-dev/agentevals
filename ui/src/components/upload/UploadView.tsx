@@ -218,7 +218,7 @@ export const UploadView: React.FC = () => {
       {state.metadataError && (
         <div role="alert" style={{ color: 'var(--status-failure)' }}>
           Could not load trace metadata: {state.metadataError}{' '}
-          <Button onClick={() => actions.setTraceFiles(state.traceFiles, state.annotationSource ?? undefined)}>
+          <Button onClick={actions.retryMetadata}>
             Retry
           </Button>
         </div>
@@ -343,10 +343,7 @@ export const UploadView: React.FC = () => {
                 description="Upload one or more trace files (.json or .jsonl)"
                 multiple
                 accept=".json,.jsonl"
-                onChange={(files) => {
-                  actions.setGoldenTraceId(null);
-                  void actions.setTraceFiles(files);
-                }}
+                onChange={files => actions.setTraceFiles(files, 'replace')}
               />
               {state.traceFiles.length > 0 && (
                 <div style={{
@@ -426,10 +423,7 @@ export const UploadView: React.FC = () => {
               <FileDropZone
                 title="Drop eval set file here"
                 description="Upload golden eval set JSON for comparison"
-                onChange={(files) => {
-                  actions.setGoldenTraceId(null);
-                  actions.setEvalSet(files[0] || null);
-                }}
+                onChange={files => actions.setEvalSet(files[0] || null, 'replace')}
               />
               {state.evalSetFile && (
                 <div style={{

@@ -269,7 +269,13 @@ def _sse_event(event: EvaluationEvent) -> str:
                 )
             )
         )
-    return _sse(SSEDoneEvent(result=_camel_keys(event.result.model_dump(by_alias=True)), annotations=event.annotations))
+    return _sse(
+        SSEDoneEvent(
+            result=_camel_keys(event.result.model_dump(by_alias=True)),
+            annotations=event.annotations,
+            annotation_warning=event.annotation_warning,
+        )
+    )
 
 
 async def _sse_evaluation(evaluation: Evaluation, request: Request) -> AsyncIterator[str]:
@@ -509,7 +515,7 @@ async def evaluate_traces(
         with _scoped_credentials(resolved_creds):
             result = await run_evaluation(eval_config, run_id=run_id)
 
-        run_id = await persist_evaluation(
+        run = await persist_evaluation(
             run_service,
             Evaluation(
                 traces=[],
@@ -521,8 +527,8 @@ async def evaluate_traces(
             ),
             result,
         )
-        if run_id:
-            result.run_id = run_id
+        if run is not None:
+            result.run_id = str(run.run_id)
         return StandardResponse(data=_camel_keys(result.model_dump(by_alias=True)))
 
     except HTTPException:
@@ -595,10 +601,14 @@ async def evaluate_traces_stream(
                 except Exception as exc:
                     load_errors.append(f"Failed to load trace file '{os.path.basename(path)}': {exc}")
             annotations = None
+            annotation_warning = None
             if label_source:
                 # Read before scoring, so later edits do not change what the run keeps.
                 repo = getattr(request.app.state, "annotations", None)
                 annotations = await snapshot_labels(repo, label_source, trace_paths, traces)
+                if annotations is None:
+                    annotations = []
+                    annotation_warning = "Queue annotations could not be read. This evaluation has no labels."
             eval_set = None
             if eval_set_path:
                 try:
@@ -616,6 +626,7 @@ async def evaluate_traces_stream(
                 trace_format=eval_config.trace_format,
                 upload_filenames=upload_filenames,
                 annotations=annotations,
+                annotation_warning=annotation_warning,
                 golden_trace_id=golden_trace_id,
             )
             if golden_trace_id and not _separate_reference(evaluation, reference):

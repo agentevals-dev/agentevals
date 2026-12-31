@@ -99,7 +99,7 @@ export const EvalSetEditorDrawer: React.FC<EvalSetEditorDrawerProps> = ({ file, 
 
     const jsonString = serializeEvalSet(evalSet);
     const newFile = new File([jsonString], file.name, { type: 'application/json' });
-    actions.setEvalSet(newFile);
+    actions.setEvalSet(newFile, 'edit');
     setDirty(false);
     message.success('Eval set updated');
     onClose();

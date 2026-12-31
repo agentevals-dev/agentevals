@@ -24,7 +24,7 @@ from ..otel.model import Trace
 from ..resolvers import reset_resolved_credentials, resolve_credential_refs, set_resolved_credentials
 from ..run.service import RunIdTaken, RunService
 from ..runner import RunResult, TraceResult, evaluation_groups, run_evaluation_from_traces
-from ..storage.models import RunAnnotation
+from ..storage.models import Run, RunAnnotation
 from ..trace_metrics import extract_performance_metrics, extract_trace_metadata
 from .run_labels import labels_of_results
 
@@ -61,6 +61,7 @@ class Done:
     result: RunResult
     # The queue labels of the scored sessions, when the evaluation read a queue.
     annotations: list[RunAnnotation] | None = None
+    annotation_warning: str | None = None
 
 
 EvaluationEvent = Progress | Performance | GroupResult | Done
@@ -82,6 +83,7 @@ class Evaluation:
     golden_trace_id: str | None = None
     # Read when the evaluation starts. The recorded run keeps those of the evaluated sessions.
     annotations: list[RunAnnotation] | None = None
+    annotation_warning: str | None = None
 
 
 def performance_events(traces: list[Trace], group_by: str, eval_set: EvalSet | None) -> list[Performance]:
@@ -167,9 +169,15 @@ async def stream_evaluation(
                 if evaluation.annotations is not None:
                     item.annotations = labels_of_results(evaluation.annotations, scored)
                     evaluation = replace(evaluation, annotations=item.annotations)
-                run_id = await persist_evaluation(run_service, evaluation, scored)
-                if run_id:
-                    item.result.run_id = run_id
+                item.annotation_warning = evaluation.annotation_warning
+                run = await persist_evaluation(run_service, evaluation, scored)
+                if run is not None:
+                    item.result.run_id = str(run.run_id)
+                    item.annotation_warning = (run.summary or {}).get("annotation_warning")
+                elif run_service is not None and item.annotations:
+                    item.annotation_warning = (
+                        "The run could not be saved completely. Its annotations may be missing from Run History."
+                    )
                 yield item
                 return
             yield item
@@ -200,13 +208,13 @@ async def persist_evaluation(
     run_service: RunService | None,
     evaluation: Evaluation,
     result: RunResult,
-) -> str | None:
+) -> Run | None:
     """Record a finished evaluation as a run when storage is configured. Best effort: the caller
     gets its result even when recording fails."""
     if run_service is None:
         return None
     try:
-        run = await run_service.record_eval_run(
+        return await run_service.record_eval_run(
             run_id=UUID(evaluation.run_id) if evaluation.run_id else None,
             params=evaluation.params,
             eval_set_dict=evaluation.eval_set_dict,
@@ -214,8 +222,8 @@ async def persist_evaluation(
             upload_filenames=evaluation.upload_filenames,
             run_result=result,
             annotations=evaluation.annotations,
+            annotation_warning=evaluation.annotation_warning,
         )
-        return str(run.run_id)
     except RunIdTaken as exc:
         logger.warning("Not recording the evaluation: %s", exc)
         return None

@@ -27,6 +27,7 @@ export interface TraceState {
   progressMessage: string;
   results: TraceResult[];
   errors: string[];
+  annotationWarning: string | null;
   tableRows: Map<string, TraceTableRow>;
   expectedTraceCount: number;
 
@@ -54,12 +55,22 @@ export interface TraceState {
   builderSelectedTraceIds: string[];
 }
 
+export type PreparedEvaluation = {
+  traceFiles: File[];
+  evalSetFile: File;
+  goldenTraceId: string | null;
+} & (
+  | { origin: 'annotation-queue'; annotationSource: AnnotationSource }
+  | { origin: 'streaming' }
+);
+
 export interface TraceContextType {
   state: TraceState;
   actions: {
-    // The source links the files to queue labels. Any other file change drops the link.
-    setTraceFiles: (files: File[], source?: AnnotationSource) => Promise<void>;
-    setEvalSet: (file: File | null) => void;
+    prepareEvaluation: (inputs: PreparedEvaluation) => Promise<void>;
+    retryMetadata: () => Promise<void>;
+    setTraceFiles: (files: File[], change: 'replace' | 'edit') => Promise<void>;
+    setEvalSet: (file: File | null, change: 'replace' | 'edit') => void;
     toggleEvaluatorName: (evaluatorName: string) => void;
     setJudgeModel: (model: string) => void;
     setThreshold: (threshold: number) => void;
@@ -68,12 +79,10 @@ export interface TraceContextType {
     setCurrentView: (view: ViewType) => void;
     // Asked before every page change. Return false to stay.
     setLeaveGuard: (guard: (() => boolean) | null) => void;
-    setEvaluationOrigin: (view: ViewType | null) => void;
     setStreamingSessions: (updater: (prev: Map<string, Session>) => Map<string, Session>) => void;
     removeSession: (sessionId: string) => void;
     clearAllSessions: () => void;
     selectTrace: (traceId: string | null) => void;
-    setGoldenTraceId: (traceId: string | null) => void;
     clearResults: () => void;
 
     // Annotation queue actions

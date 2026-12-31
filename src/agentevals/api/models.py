@@ -209,6 +209,7 @@ class SSEDoneEvent(CamelModel):
     done: bool = True
     result: dict[str, Any]
     annotations: list[RunAnnotation] | None = None
+    annotation_warning: str | None = None
 
 
 class SSEErrorEvent(CamelModel):

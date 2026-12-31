@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Alert } from 'antd';
 import { css } from '@emotion/react';
 import {
   ChevronLeft,
@@ -194,6 +195,9 @@ export const RunDetailView: React.FC<RunDetailViewProps> = ({ runId, onBack }) =
 
           <section css={cardStyle}>
             <h2>Results</h2>
+            {run.summary?.annotation_warning && (
+              <Alert type="warning" showIcon title={run.summary.annotation_warning} style={{ marginBottom: 12 }} />
+            )}
             {annotations === null && <p css={mutedStyle}>Annotations could not be loaded.</p>}
             {groupedResults.length === 0 ? (
               <p css={mutedStyle}>No per-result rows persisted for this run.</p>

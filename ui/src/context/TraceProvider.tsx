@@ -1,8 +1,8 @@
 import React, { useCallback, useState, useMemo, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { TraceContext } from './TraceContext';
-import type { TraceState } from './TraceContext';
-import type { ViewType, EvalConfig, EvalSet, EvalSetMetadata, EvalCase, AnnotationSource } from '../lib/types';
+import type { PreparedEvaluation, TraceState } from './TraceContext';
+import type { ViewType, EvalConfig, EvalSet, EvalSetMetadata, EvalCase } from '../lib/types';
 import { isComplete } from '../lib/liveSessions';
 import type { Session } from '../lib/liveSessions';
 import { evaluateTracesStreaming, convertTraces, getConfig, healthCheck, listAnnotationQueues, loadMetrics } from '../api/client';
@@ -28,6 +28,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     progressMessage: '',
     results: [],
     errors: [],
+    annotationWarning: null,
     tableRows: new Map(),
     expectedTraceCount: 0,
     currentView: 'welcome',
@@ -72,50 +73,75 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     void loadQueues();
   }, [loadQueues]);
 
+  const loadTraceFiles = useCallback(async (
+    files: File[],
+    changes: Partial<Pick<TraceState,
+      'evaluationOrigin' | 'evalSetFile' | 'goldenTraceId' | 'annotationSource' | 'currentView'
+    >>,
+  ) => {
+    // Only the newest file set may write its metadata; an older conversion can finish last.
+    const request = ++conversionRequest.current;
+    setState((prev) => ({
+      ...prev,
+      traceFiles: files,
+      traceMetadata: new Map(),
+      metadataError: null,
+      isLoadingMetadata: true,
+      ...changes,
+    }));
+
+    try {
+      const response = await convertTraces(files, 'auto');
+      const metadataMap = new Map();
+      for (const entry of response.traces) {
+        metadataMap.set(entry.traceId, {
+          traceId: entry.traceId,
+          sessionId: entry.metadata?.sessionName || entry.metadata?.agentName || entry.traceId.substring(0, 12),
+          agentName: entry.metadata?.agentName,
+          startTime: entry.metadata?.startTime,
+          model: entry.metadata?.model,
+          userInputPreview: entry.metadata?.userInputPreview,
+          finalOutputPreview: entry.metadata?.finalOutputPreview,
+          invocations: entry.invocations,
+        });
+      }
+      if (request !== conversionRequest.current) return;
+      setState((prev) => ({ ...prev, traceMetadata: metadataMap, isLoadingMetadata: false }));
+    } catch (error) {
+      console.error('Failed to convert traces:', error);
+      if (request !== conversionRequest.current) return;
+      setState((prev) => ({
+        ...prev,
+        isLoadingMetadata: false,
+        metadataError: error instanceof Error ? error.message : 'Failed to convert trace files',
+      }));
+    }
+  }, []);
+
   const actions = useMemo(
     () => ({
-      setTraceFiles: async (files: File[], source?: AnnotationSource) => {
-        // Only the newest file set may write its metadata; an older conversion can finish last.
-        const request = ++conversionRequest.current;
-        setState((prev) => ({
-          ...prev,
-          traceFiles: files,
-          traceMetadata: new Map(),
-          metadataError: null,
-          isLoadingMetadata: true,
-          annotationSource: source ?? null,
-        }));
-
-        try {
-          const response = await convertTraces(files, 'auto');
-          const metadataMap = new Map();
-          for (const entry of response.traces) {
-            metadataMap.set(entry.traceId, {
-              traceId: entry.traceId,
-              sessionId: entry.metadata?.sessionName || entry.metadata?.agentName || entry.traceId.substring(0, 12),
-              agentName: entry.metadata?.agentName,
-              startTime: entry.metadata?.startTime,
-              model: entry.metadata?.model,
-              userInputPreview: entry.metadata?.userInputPreview,
-              finalOutputPreview: entry.metadata?.finalOutputPreview,
-              invocations: entry.invocations,
-            });
-          }
-          if (request !== conversionRequest.current) return;
-          setState((prev) => ({ ...prev, traceMetadata: metadataMap, isLoadingMetadata: false }));
-        } catch (error) {
-          console.error('Failed to convert traces:', error);
-          if (request !== conversionRequest.current) return;
-          setState((prev) => ({
-            ...prev,
-            isLoadingMetadata: false,
-            metadataError: error instanceof Error ? error.message : 'Failed to convert trace files',
-          }));
-        }
+      prepareEvaluation: async (inputs: PreparedEvaluation) => {
+        if (leaveGuard.current && !leaveGuard.current()) return;
+        await loadTraceFiles(inputs.traceFiles, {
+          currentView: 'upload',
+          evaluationOrigin: inputs.origin,
+          evalSetFile: inputs.evalSetFile,
+          goldenTraceId: inputs.goldenTraceId,
+          annotationSource: inputs.origin === 'annotation-queue' ? inputs.annotationSource : null,
+        });
       },
 
-      setEvalSet: (file: File | null) =>
-        setState((prev) => ({ ...prev, evalSetFile: file })),
+      retryMetadata: () => loadTraceFiles(state.traceFiles, {}),
+
+      // Edits keep the selected reference. Only unchanged traces can carry queue labels.
+      setTraceFiles: (files: File[], change: 'replace' | 'edit') =>
+        loadTraceFiles(files, {
+          annotationSource: null,
+          ...(change === 'replace' && { goldenTraceId: null }),
+        }),
+
+      setEvalSet: (file: File | null, change: 'replace' | 'edit') =>
+        setState(prev => ({ ...prev, evalSetFile: file, goldenTraceId: change === 'edit' ? prev.goldenTraceId : null })),
 
       toggleEvaluatorName: (evaluatorName: string) =>
         setState((prev) => ({
@@ -161,6 +187,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           isEvaluating: true,
           progressMessage: '',
           errors: [],
+          annotationWarning: null,
           tableRows: initialRows,
           expectedTraceCount: state.traceFiles.length,
           currentView: 'dashboard',
@@ -242,7 +269,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                 };
               });
             },
-            (result, annotations) => {
+            (result, annotations, annotationWarning) => {
               setState((prev) => {
                 const rawTraceResults = Array.isArray(result?.traceResults)
                   ? result.traceResults
@@ -268,7 +295,6 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                   sessionId: prev.traceMetadata.get(tr.traceId)?.sessionId,
                 }));
 
-                // The server read these labels when the evaluation started; the run keeps the same ones.
                 const mergedRows = new Map(prev.tableRows);
                 for (const [traceId, row] of mergedRows) {
                   mergedRows.set(traceId, { ...row, annotations: (annotations ?? []).filter((a) => a.traceId === traceId) });
@@ -278,6 +304,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                   ...prev,
                   isEvaluating: false,
                   progressMessage: '',
+                  annotationWarning,
                   results: resultsWithSessionId,
                   errors,
                   tableRows: mergedRows,
@@ -314,9 +341,6 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
         leaveGuard.current = guard;
       },
 
-      setEvaluationOrigin: (view: ViewType | null) =>
-        setState((prev) => ({ ...prev, evaluationOrigin: view })),
-
       setStreamingSessions: (updater: (prev: Map<string, Session>) => Map<string, Session>) =>
         setState((prev) => ({ ...prev, streamingSessions: updater(prev.streamingSessions) })),
 
@@ -338,14 +362,12 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
       selectTrace: (traceId: string | null) =>
         setState((prev) => ({ ...prev, selectedTraceId: traceId })),
 
-      setGoldenTraceId: (traceId: string | null) =>
-        setState((prev) => ({ ...prev, goldenTraceId: traceId })),
-
       clearResults: () =>
         setState((prev) => ({
           ...prev,
           results: [],
           errors: [],
+          annotationWarning: null,
           goldenTraceId: null,
           currentView: 'upload',
         })),
@@ -403,7 +425,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           };
         }),
     }),
-    [loadQueues, state.traceFiles, state.traceMetadata, state.evalSetFile, state.selectedEvaluatorNames, state.judgeModel, state.threshold, state.trajectoryMatchType, state.annotationSource, state.goldenTraceId]
+    [loadQueues, loadTraceFiles, state.traceFiles, state.traceMetadata, state.evalSetFile, state.selectedEvaluatorNames, state.judgeModel, state.threshold, state.trajectoryMatchType, state.annotationSource, state.goldenTraceId]
   );
 
   return (

@@ -397,6 +397,72 @@ def test_golden_session_is_returned_for_charts_but_excluded_from_run_scores_and_
     assert client.get(f"{run}/annotations").json()["data"] == done["annotations"]
 
 
+@pytest.mark.parametrize(
+    ("failure", "warning", "visible"),
+    [
+        ("none", None, 1),
+        ("unlabelled", None, 0),
+        ("read", "Queue annotations could not be read", 0),
+        ("write", "Queue annotations could not be saved", 1),
+        ("run", "The run could not be saved completely", 1),
+        ("status", "The run could not be saved completely", 1),
+    ],
+)
+def test_annotation_failures_warn_without_failing_scores(client, mgr, queue, monkeypatch, failure, warning, visible):
+    from agentevals.run.service import RunService
+    from agentevals.storage.repos.memory import MemoryRepos
+
+    repos = MemoryRepos.create()
+    repo = client.app.state.annotations
+    service = RunService(repos.runs, repos.results, repo)
+    client.app.state.run_service = service
+    _ingest(mgr, "s", "t1")
+    item_id = _add(client, queue).json()["data"]["itemId"]
+    path = f"{queue}/items/{item_id}"
+    if failure != "unlabelled":
+        client.put(f"{path}/annotation", json={"label": "looks_correct"}).raise_for_status()
+    broken = AsyncMock(side_effect=RuntimeError("private database details"))
+    if failure == "read":
+        monkeypatch.setattr(repo, "snapshot_annotations", broken)
+    elif failure == "write":
+        monkeypatch.setattr(repo, "add_run_annotations", broken)
+    elif failure == "run":
+        monkeypatch.setattr(service, "record_eval_run", broken)
+    elif failure == "status":
+        monkeypatch.setattr(repos.runs, "update_status", broken)
+
+    response = client.post(
+        "/api/evaluate/stream",
+        files={"trace_files": ("s.json", client.get(f"{path}/trace").content, "application/json")},
+        data={
+            "config": json.dumps({"evaluators": [{"name": "tool_call_count_v1", "type": "builtin"}]}),
+            "annotation_queue_id": queue.rsplit("/", 1)[1],
+            "annotation_item_ids": json.dumps([item_id]),
+        },
+    )
+    done = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")][-1]
+    assert done["result"]["errors"] == []
+    assert len(done["annotations"]) == visible
+    assert "private database details" not in response.text
+    if warning:
+        assert done["annotationWarning"].startswith(warning)
+    else:
+        assert done.get("annotationWarning") is None
+    if failure == "status":
+        run_id = broken.await_args.args[0]
+        assert client.get(f"/api/runs/{run_id}/annotations").json()["data"] == done["annotations"]
+        return
+    if failure == "run":
+        assert not done["result"].get("runId")
+        return
+    run = f"/api/runs/{done['result']['runId']}"
+    recorded = client.get(run).json()["data"]
+    assert recorded["status"] == "succeeded"
+    assert recorded["summary"].get("annotation_warning") == done.get("annotationWarning")
+    assert client.get(f"{run}/results").json()["data"]
+    assert len(client.get(f"{run}/annotations").json()["data"]) == (1 if failure == "none" else 0)
+
+
 def test_memory_mode_returns_the_labels_read_at_the_start(client, mgr, queue):
     _ingest(mgr, "s", "t1")
     _ingest(mgr, "other", "t2")
@@ -435,11 +501,13 @@ def test_memory_mode_returns_the_labels_read_at_the_start(client, mgr, queue):
     traces.append(("trace_files", ("copy.json", unchanged[1][1] + b"\n", "application/json")))
     both_copies = evaluate(annotation_queue_id=queue_id, annotation_item_ids=json.dumps(list(items.values())))
     assert both_copies["annotations"] == []
+    assert not both_copies.get("annotationWarning")
     traces.pop()
 
     traces[0] = ("trace_files", ("s.json", unchanged[1][1] + b"\n", "application/json"))
     edited = evaluate(annotation_queue_id=queue_id, annotation_item_ids=json.dumps(list(items.values())))
     assert [a["comment"] for a in edited["annotations"]] == ["other"]
+    assert not edited.get("annotationWarning")
 
 
 async def test_unlabelled_items_skip_upload_and_capture_reads(monkeypatch):
@@ -467,7 +535,7 @@ async def test_unreadable_queue_labels_do_not_stop_the_evaluation():
     repo = MemoryAnnotationRepository()
     repo.snapshot_annotations = AsyncMock(side_effect=RuntimeError("database gone"))
     source = run_labels.LabelSource(uuid4(), [uuid4()])
-    assert await run_labels.snapshot_labels(repo, source, [], []) == []
+    assert await run_labels.snapshot_labels(repo, source, [], []) is None
     repo.snapshot_annotations.assert_awaited_once()
 
 

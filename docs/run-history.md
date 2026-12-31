@@ -103,6 +103,8 @@ Adding a completed session to a queue retains its summary and trace, including a
 
 When you score a queue, the server reads its annotations at the start of the evaluation. The run keeps a copy of the annotations for the sessions that it scored. If you change or delete the queue later, the run still shows these annotations.
 
+If the server cannot read or save the annotations, scoring continues. The dashboard and the saved run show a warning. If saving annotations fails, the dashboard still shows the labels it read, but Run History has no copy. An unlabelled queue or an edited trace does not trigger this warning.
+
 ## Agent identity and grouping
 
 Runs group by **agent** using the OpenTelemetry `service.name` resource attribute, the cross-framework identifier for a service. Set it on your agent with the standard `OTEL_SERVICE_NAME` environment variable:

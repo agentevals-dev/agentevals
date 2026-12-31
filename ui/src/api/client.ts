@@ -90,7 +90,7 @@ export async function evaluateTracesStreaming(
   evalConfig: EvalConfig,
   onProgress: (message: string) => void,
   onTraceProgress: (traceId: string, status: string, partialResult?: TraceResult) => void,
-  onComplete: (result: RunResult, annotations: RunAnnotation[] | null) => void,
+  onComplete: (result: RunResult, annotations: RunAnnotation[] | null, annotationWarning: string | null) => void,
   onError: (error: Error) => void,
   annotationSource?: AnnotationSource | null,
   goldenTraceId?: string | null,
@@ -167,7 +167,7 @@ export async function evaluateTracesStreaming(
             onError(new Error(eventData.error));
             return;
           } else if (eventData.done) {
-            onComplete(eventData.result as RunResult, eventData.annotations ?? null);
+            onComplete(eventData.result as RunResult, eventData.annotations ?? null, eventData.annotationWarning ?? null);
             return;
           } else if (eventData.traceProgress) {
             const tp = eventData.traceProgress;

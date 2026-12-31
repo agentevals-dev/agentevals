@@ -209,15 +209,13 @@ export function AnnotationQueueView() {
       )));
 
       if (!mountedRef.current || attempt !== preparation.current) return;
-      // Ask once, right before anything changes, so a cancel leaves every input as it was.
-      if (!confirmDiscard()) return;
-      dirtyRef.current = false;
-      actions.setEvaluationOrigin('annotation-queue');
-      actions.setEvalSet(evalSetFile);
-      actions.setGoldenTraceId(goldenItem.primaryTraceId);
-      const loading = actions.setTraceFiles(traceFiles, { queueId, itemIds: completedItems.map((item) => item.itemId) });
-      actions.setCurrentView('upload');
-      await loading;
+      await actions.prepareEvaluation({
+        origin: 'annotation-queue',
+        traceFiles,
+        evalSetFile,
+        goldenTraceId: goldenItem.primaryTraceId,
+        annotationSource: { queueId, itemIds: completedItems.map(item => item.itemId) },
+      });
     } catch (error) {
       message.error(`Failed to prepare evaluation: ${errorText(error)}`);
     } finally {

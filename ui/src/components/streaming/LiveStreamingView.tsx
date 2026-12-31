@@ -219,12 +219,8 @@ export function LiveStreamingView() {
         console.log(`Loaded ${validTraceFiles.length} trace files and 1 eval set`);
       }
 
-      actions.setEvaluationOrigin('streaming');
-      actions.setTraceFiles(validTraceFiles);
-      actions.setEvalSet(evalSetFile);
-      actions.setGoldenTraceId(goldenTraceId);
-      actions.setCurrentView('upload');
-
+      if (!mountedRef.current) return;
+      await actions.prepareEvaluation({ origin: 'streaming', traceFiles: validTraceFiles, evalSetFile, goldenTraceId });
     } catch (error) {
       console.error('Failed to prepare evaluation:', error);
       alert(`Failed to prepare evaluation: ${error instanceof Error ? error.message : 'Unknown error'}`);

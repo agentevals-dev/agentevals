@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { css } from '@emotion/react';
+import { Alert } from 'antd';
 import { Loader2 } from 'lucide-react';
 import { TraceTable } from './TraceTable';
 import { SummaryStats } from './SummaryStats';
@@ -174,6 +175,9 @@ export const DashboardView: React.FC = () => {
         </div>
       </div>
 
+      {state.annotationWarning && (
+        <Alert type="warning" showIcon title={state.annotationWarning} style={{ marginBottom: 16 }} />
+      )}
       {state.errors.length > 0 && (
         <div className="errors">
           <div className="error-title">Errors</div>

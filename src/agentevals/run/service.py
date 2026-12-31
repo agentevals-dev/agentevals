@@ -106,6 +106,7 @@ class RunService:
         run_result: RunResult,
         run_id: UUID | None = None,
         annotations: list[RunAnnotation] | None = None,
+        annotation_warning: str | None = None,
     ) -> Run:
         """Persist a synchronously-completed ``/api/evaluate`` call as a Run
         row plus Result rows, under ``run_id`` when given.
@@ -150,13 +151,18 @@ class RunService:
 
         results = build_results(run_id, params, run_result)
         await self._results.upsert_many(run_id, results)
-        if annotations and self._annotations:
+        if annotations:
             try:
+                if self._annotations is None:
+                    raise RuntimeError("Annotation storage is unavailable")
                 await self._annotations.add_run_annotations(run_id, annotations)
             except Exception:
                 logger.exception("Failed to copy annotations to run %s; the run is still recorded", run_id)
+                annotation_warning = "Queue annotations could not be saved with this run."
 
         summary = summarize_run_result(run_result)
+        if annotation_warning:
+            summary["annotation_warning"] = annotation_warning
         if run_result.errors:
             error = "; ".join(run_result.errors[:3])
             await self._runs.update_status(run_id, RunStatus.FAILED, error=error, summary=summary)
