@@ -29,6 +29,7 @@ from ..runner import RunResult, TraceResult, evaluation_groups, run_evaluation_f
 from ..storage.models import RunAnnotation
 from ..storage.repos import AnnotationRepository
 from ..trace_metrics import extract_performance_metrics, extract_trace_metadata
+from .run_labels import labels_of_results
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +164,7 @@ async def stream_evaluation(
                 raise item
             if isinstance(item, Done):
                 if evaluation.annotations is not None:
-                    item.annotations = _labels_of_results(evaluation.annotations, item.result)
+                    item.annotations = labels_of_results(evaluation.annotations, item.result)
                     evaluation = replace(evaluation, annotations=item.annotations)
                 run_id = await persist_evaluation(run_service, evaluation, item.result)
                 if run_id:
@@ -192,34 +193,6 @@ async def evaluate(evaluation: Evaluation, *, run_service: RunService | None = N
         if isinstance(event, Done):
             return event.result
     raise RuntimeError("evaluation ended without a result")
-
-
-def _labels_of_results(annotations: list[RunAnnotation], result: RunResult) -> list[RunAnnotation]:
-    """The labels of scored sessions, each moved to the result its trace was grouped into."""
-    result_of = {member: t.trace_id for t in result.trace_results for member in (t.trace_ids or [t.trace_id])}
-    return [a.model_copy(update={"trace_id": result_of[a.trace_id]}) for a in annotations if a.trace_id in result_of]
-
-
-async def read_queue_annotations(
-    repo: AnnotationRepository | None, queue_id: UUID, item_ids: list[UUID], upload_digests: set[bytes]
-) -> list[RunAnnotation]:
-    """The labels of the items whose saved trace was uploaded unchanged, as they are now.
-    Empty when they cannot be read, so the evaluation still runs."""
-    if repo is None:
-        return []
-    try:
-        unchanged = []
-        for item_id in dict.fromkeys(item_ids):
-            saved = await repo.get_trace(queue_id, item_id)
-            if (
-                saved is not None
-                and hashlib.sha256(await asyncio.to_thread(gzip.decompress, saved)).digest() in upload_digests
-            ):
-                unchanged.append(item_id)
-        return await repo.list_annotations(queue_id, unchanged)
-    except Exception:
-        logger.exception("Failed to read the annotations of queue %s; the evaluation keeps none", queue_id)
-        return []
 
 
 async def persist_evaluation(

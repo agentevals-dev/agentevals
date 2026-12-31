@@ -54,7 +54,6 @@ from .evaluation import (
     Progress,
     evaluate,
     persist_evaluation,
-    read_queue_annotations,
     stream_evaluation,
 )
 from .models import (
@@ -75,6 +74,8 @@ from .models import (
     TraceConversionEntry,
     TraceConversionMetadata,
 )
+from .run_labels import MAX_ITEMS as MAX_LABEL_ITEMS
+from .run_labels import parse_label_source, snapshot_labels
 
 logger = logging.getLogger(__name__)
 
@@ -556,16 +557,11 @@ async def evaluate_traces_stream(
     async def events():
         try:
             try:
-                queue_id = UUID(annotation_queue_id) if annotation_queue_id else None
-                item_ids = _uuid_list(annotation_item_ids) if annotation_item_ids else None
-                if (queue_id is None) != (item_ids is None):
-                    raise ValueError("pass both or neither")
-                if item_ids is not None and len(set(item_ids)) > _MAX_ANNOTATION_ITEMS:
-                    raise ValueError("too many item ids")
+                label_source = parse_label_source(annotation_queue_id, annotation_item_ids)
             except ValueError:
                 yield _sse_error(
                     "annotation_queue_id must be a UUID and annotation_item_ids a JSON list of at most "
-                    f"{_MAX_ANNOTATION_ITEMS} UUIDs; pass both or neither"
+                    f"{MAX_LABEL_ITEMS} UUIDs; pass both or neither"
                 )
                 return
             try:
@@ -577,14 +573,6 @@ async def evaluate_traces_stream(
             except HTTPException as exc:
                 yield _sse_error(exc.detail)
                 return
-            annotations = None
-            if queue_id and item_ids is not None:
-                # Read before scoring, so later edits do not change what the run keeps. A label only
-                # attaches to its item's saved trace, uploaded unchanged.
-                digests = {await asyncio.to_thread(_file_digest, p) for p in trace_paths}
-                repo = getattr(request.app.state, "annotations", None)
-                annotations = await read_queue_annotations(repo, queue_id, item_ids, digests)
-
             traces = []
             load_errors: list[str] = []
             for path in trace_paths:
@@ -592,10 +580,11 @@ async def evaluate_traces_stream(
                     traces.extend(load_traces(path, format=eval_config.trace_format))
                 except Exception as exc:
                     load_errors.append(f"Failed to load trace file '{os.path.basename(path)}': {exc}")
-            if annotations and len({t.trace_id for t in traces}) < len(traces):
-                # A trace id in two files merges an unchanged copy with an edited one; no label is safe then.
-                logger.warning("Not keeping queue labels: a trace id appears in more than one uploaded file")
-                annotations = []
+            annotations = None
+            if label_source:
+                # Read before scoring, so later edits do not change what the run keeps.
+                repo = getattr(request.app.state, "annotations", None)
+                annotations = await snapshot_labels(repo, label_source, trace_paths, traces)
             eval_set = None
             if eval_set_path:
                 try:
@@ -620,25 +609,6 @@ async def evaluate_traces_stream(
             shutil.rmtree(temp_dir)
 
     return _event_stream(events())
-
-
-# One item per uploaded file, and an upload holds at most 1,000 files.
-_MAX_ANNOTATION_ITEMS = 1000
-
-
-def _file_digest(path: str) -> bytes:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.digest()
-
-
-def _uuid_list(raw: str) -> list[UUID]:
-    values = json.loads(raw)
-    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
-        raise ValueError("not a JSON list of strings")
-    return [UUID(v) for v in values]
 
 
 def _parse_json_request(request: EvaluateJsonRequest):

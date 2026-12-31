@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from agentevals.api import annotation_routes
+from agentevals.api import annotation_routes, run_labels
 from agentevals.api import evaluation as evaluation_module
 from agentevals.api.app import create_app
 from agentevals.api.otlp_app import create_otlp_app
@@ -376,15 +376,15 @@ async def test_unreadable_queue_labels_do_not_stop_the_evaluation():
         async def list_annotations(self, *args):
             return []
 
-    item = uuid4()
-    await evaluation_module.read_queue_annotations(Counting(), uuid4(), [item] * 500, {b"digest"})
+    source = run_labels.LabelSource(uuid4(), [uuid4()] * 500)
+    await run_labels.snapshot_labels(Counting(), source, [], [])
     assert Counting.reads == 1
 
     class Broken:
         async def get_trace(self, *args):
             raise RuntimeError("database gone")
 
-    assert await evaluation_module.read_queue_annotations(Broken(), uuid4(), [uuid4()], {b"digest"}) == []
+    assert await run_labels.snapshot_labels(Broken(), run_labels.LabelSource(uuid4(), [uuid4()]), [], []) == []
 
 
 def test_item_pages_continue_after_the_last_item(client, mgr, queue):
@@ -408,7 +408,7 @@ def test_labels_of_sessions_merged_into_one_result_are_all_kept():
         for t, s in (("t1", "paused"), ("t2", "resumed"), ("t9", "not-scored"))
     ]
     result = RunResult(trace_results=[TraceResult(trace_id="t1", trace_ids=["t1", "t2"])])
-    kept = evaluation_module._labels_of_results(labels, result)
+    kept = run_labels.labels_of_results(labels, result)
     assert [(a.trace_id, a.session_id) for a in kept] == [("t1", "paused"), ("t1", "resumed")]
 
 
