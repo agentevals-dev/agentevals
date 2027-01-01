@@ -80,15 +80,16 @@ async def add_session(
         raise ItemRefused(Refusal.SESSION_NOT_FOUND, "Session not found")
     if not session.is_complete:
         raise ItemRefused(Refusal.SESSION_RUNNING, "Session is still running")
+    # Live can display a log-only trace. Only traces with spans can be evaluated.
+    primary = manager.store.primary_trace_id(session) if session.span_count else ""
+    _check_trace(primary, payload.primary_trace_id)
     try:
         capture = await manager.capture(session, max_bytes=MAX_DOCUMENT_BYTES)
     except CaptureTooLarge as exc:
-        _check_trace(exc.primary_trace_id, payload.primary_trace_id)
         raise ItemRefused(
             Refusal.SESSION_TOO_LARGE,
             f"Session trace exceeds the {MAX_DOCUMENT_BYTES // 2**20} MB evaluation limit",
         ) from exc
-    _check_trace(capture.primary_trace_id, payload.primary_trace_id)
     item = AnnotationQueueItem(
         item_id=uuid4(),
         queue_id=queue_id,

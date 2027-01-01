@@ -190,6 +190,8 @@ class LiveTrace:
 
     @property
     def start_time_unix_nano(self) -> int:
+        if self.min_start is not None:
+            return self.min_start
         return min((s.start_time_unix_nano for s in self.spans.values()), default=0)
 
 

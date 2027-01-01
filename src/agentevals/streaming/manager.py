@@ -97,8 +97,7 @@ def _document(session_id: str, traces: list[Trace], extra_logs: list[LogRecord])
 
 
 class CaptureTooLarge(Exception):
-    def __init__(self, primary_trace_id: str) -> None:
-        self.primary_trace_id = primary_trace_id
+    pass
 
 
 def _bounded_json(document: dict, limit: int) -> bytes | None:
@@ -309,7 +308,7 @@ class LiveManager:
         return _document(session_id, *_built(self.store.snapshot(session_id)))
 
     async def capture(self, session: LiveSession, *, max_bytes: int | None = None) -> SessionCapture:
-        """The session's view and export, both from one snapshot."""
+        """Snapshot before the first await so ingestion cannot change the trace just checked by add_session."""
         facts = session_facts(session)
         snapshots = self.store.snapshot(session.session_id)
         # Leave headroom for JSON expansion. The estimate only selects the encoder.
@@ -353,11 +352,11 @@ class LiveManager:
         if incremental and max_bytes is not None:
             document = _bounded_json(data, max_bytes)
             if document is None:
-                raise CaptureTooLarge(primary)
+                raise CaptureTooLarge
         else:
             text = json.dumps(data, ensure_ascii=True)
             if max_bytes is not None and len(text) > max_bytes:
-                raise CaptureTooLarge(primary)
+                raise CaptureTooLarge
             document = text.encode("ascii")
         return SessionCapture(facts.session_id, primary, summary, document)
 

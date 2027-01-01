@@ -132,6 +132,23 @@ async def test_a_capture_survives_eviction_while_it_runs(mgr):
     assert json.loads((await capture).document)["resourceSpans"]
 
 
+async def test_queue_captures_the_checked_trace_before_yielding(mgr):
+    repo = MemoryAnnotationRepository()
+    queue = await repo.create_queue(queue_items.CreateQueueRequest(name="review").to_queue())
+    await mgr.ingest_spans(decode_json_document(request([chat()], named("s")), strict=True))
+    mgr.tick()
+    payload = queue_items.AddItemRequest(session_id="s", primary_trace_id=tid("t1"))
+    save = asyncio.create_task(queue_items.add_session(repo, mgr, queue.queue_id, payload))
+    await asyncio.sleep(0)
+
+    earlier = request([chat(trace="t2", start=1)], named("s"))
+    await mgr.ingest_spans(decode_json_document(earlier, strict=True))
+    item, created = await save
+    assert mgr.store.primary_trace_id(mgr.sessions["s"]) == tid("t2")
+    assert created and item.primary_trace_id == tid("t1")
+    assert json.loads(item.summary)["traceIds"] == [tid("t1")]
+
+
 def test_a_reused_session_id_is_refused(client, mgr, queue):
     _ingest(mgr, "s", "t1")
     _add(client, queue)
@@ -140,12 +157,15 @@ def test_a_reused_session_id_is_refused(client, mgr, queue):
     assert _add(client, queue, trace="t2").status_code == 409
 
 
-def test_a_session_the_page_no_longer_shows_is_refused(client, mgr, queue):
+def test_a_session_the_page_no_longer_shows_is_refused(client, mgr, queue, monkeypatch):
     _ingest(mgr, "s", "t1")
     mgr.store.remove_session("s")
     _ingest(mgr, "s", "t2")
+    capture = AsyncMock(wraps=mgr.capture)
+    monkeypatch.setattr(mgr, "capture", capture)
     stale = client.post(f"{queue}/items", json={"sessionId": "s", "primaryTraceId": tid("t1")})
     assert stale.status_code == 409
+    capture.assert_not_awaited()
     fresh = client.post(f"{queue}/items", json={"sessionId": "s", "primaryTraceId": tid("t2")})
     assert fresh.status_code == 201
 
@@ -258,7 +278,9 @@ def test_a_session_without_a_trace_is_refused(client, mgr, queue):
     asyncio.run(mgr.ingest_logs(decode_json_document(logs, strict=True)))
     asyncio.run(_tick(mgr))
     assert mgr.sessions["s"].is_complete
-    assert _add(client, queue).status_code == 409
+    response = _add(client, queue, trace="only-logs")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Session has no trace yet"
     assert client.get(f"{queue}/items").json()["data"] == []
 
 
@@ -783,6 +805,18 @@ async def test_late_capture_cannot_supply_summary_for_reused_trace_id(mgr):
     await ingest("new prompt")
     captured = await mgr.capture(mgr.sessions["s"])
     assert json.loads(captured.summary)["firstUserText"] == "new prompt"
+
+
+def test_an_earlier_span_changes_the_primary_trace_before_queueing(client, mgr, queue):
+    _ingest(mgr, "s", "first", start=100)
+    _ingest(mgr, "s", "second", start=200)
+    assert mgr.store.primary_trace_id(mgr.sessions["s"]) == tid("first")
+
+    _ingest(mgr, "s", "second", span_id="late", start=0)
+    assert _add(client, queue, trace="first").status_code == 409
+    saved = _add(client, queue, trace="second")
+    assert saved.status_code == 201
+    assert saved.json()["data"]["primaryTraceId"] == tid("second")
 
 
 def test_listed_primary_trace_can_be_queued_when_start_times_tie(client, mgr, queue):
