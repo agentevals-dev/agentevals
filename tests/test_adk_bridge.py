@@ -12,6 +12,43 @@ from agentevals.otel.model import SpanRef
 REF = SpanRef("trace", "turn")
 
 
+@pytest.mark.parametrize("result", [{"items": []}, None, [], "failed", 0])
+@pytest.mark.parametrize("error_type", [None, "timeout", "_OTHER", "TOOL_ERROR"])
+def test_judge_preserves_failed_tool_evidence_without_changing_export(result, error_type):
+    tool = ToolCall(name="lookup", result=result, is_error=True, error_type=error_type)
+    turn = Turn(ref=REF, tool_calls=[tool])
+    events = to_adk_invocation(turn, for_judge=True).intermediate_data.invocation_events
+    call = events[0].content.parts[0].function_call
+    response = events[1].content.parts[0].function_response
+    message = "Tool execution failed: timeout" if error_type == "timeout" else "Tool execution failed"
+    assert response.response == ({"error": message} if result is None else {"error": message, "output": result})
+    assert call.id and call.id == response.id
+    exported = to_adk_invocation(turn).intermediate_data.invocation_events
+    assert exported[0].content.parts[0].function_call.id is None
+    assert len(exported) == (1 if result is None else 2)
+    if result is not None:
+        original = result if isinstance(result, dict) else {"result": result}
+        assert exported[1].content.parts[0].function_response.response == original
+    assert tool.result == result
+    assert tool.call_id is None
+
+
+def test_judge_keeps_existing_error_and_assigns_collision_free_ids():
+    payload = {"error": "Already failed", "items": []}
+    turn = Turn(ref=REF, tool_calls=[
+        ToolCall(name="lookup", call_id="agentevals-tool-1", result=payload, is_error=True),
+        ToolCall(name="lookup", result={"items": []}),
+        ToolCall(name="lookup", is_error=True),
+    ])
+    events = to_adk_invocation(turn, for_judge=True).intermediate_data.invocation_events
+    calls = [event.content.parts[0].function_call for event in events if event.content.parts[0].function_call]
+    responses = [event.content.parts[0].function_response for event in events if event.content.parts[0].function_response]
+    assert len({call.id for call in calls}) == 3
+    assert [call.id for call in calls] == [response.id for response in responses]
+    assert responses[0].response == payload
+    assert responses[1].response == {"items": []}
+
+
 def _call(definitions, agent_name=None):
     return LlmCall(ref=REF, operation="chat", agent_name=agent_name, tool_definitions=definitions)
 
