@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from ..captures import capture_digest, join_document, split_document
+from ..captures import SessionCapture, capture_digest, join_document, split_document
 from ..models import (
     Annotation,
     AnnotationQueue,
@@ -521,7 +521,7 @@ class PostgresAnnotationRepository:
             )
             return True
 
-    async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
+    async def add_item(self, item: AnnotationQueueItem, document: bytes | SessionCapture) -> AnnotationQueueItem | None:
         digest = capture_digest(item, document)
         envelope, events, document_digest = await asyncio.to_thread(split_document, document)
         async with self._pool.acquire() as conn, conn.transaction():

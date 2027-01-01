@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
+from ..captures import SessionCapture
 from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
 
 if False:  # for type checking only — avoids circular import at runtime
@@ -94,7 +95,7 @@ class AnnotationRepository(Protocol):
         """Primary trace, queue and saved digest for matching memberships."""
 
     async def delete_queue(self, queue_id: UUID) -> bool: ...
-    async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
+    async def add_item(self, item: AnnotationQueueItem, document: bytes | SessionCapture) -> AnnotationQueueItem | None:
         """Insert the item. Return the existing item for an identical capture. Raise CaptureConflict if the
         session id or primary trace id belongs to a different capture.
         ``None`` when the queue does not exist."""

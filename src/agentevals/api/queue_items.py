@@ -97,7 +97,7 @@ async def add_session(
         summary=capture.summary,
     )
     try:
-        stored = await repo.add_item(item, capture.document)
+        stored = await repo.add_item(item, capture)
     except CaptureConflict as exc:
         raise ItemRefused(
             Refusal.DIFFERENT_COPY,

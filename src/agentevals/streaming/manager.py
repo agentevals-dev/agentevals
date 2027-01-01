@@ -38,7 +38,7 @@ from ..otel.decode import DecodeResult
 from ..otel.encode import encode_traces
 from ..otel.model import LogRecord, Span, Trace, build_traces
 from ..otel.store import IngestResult, Limits, LiveSession, TelemetryStore, TraceSnapshot
-from ..storage.captures import session_digest
+from ..storage.captures import SessionCapture
 
 logger = logging.getLogger(__name__)
 
@@ -109,16 +109,6 @@ def _bounded_json(document: dict, limit: int) -> bytes | None:
             return None
         output.extend(chunk.encode("ascii"))
     return bytes(output)
-
-
-@dataclass(frozen=True, slots=True)
-class SessionCapture:
-    """A session copy that outlives the live store: protojson summary and OTLP/JSON bytes."""
-
-    summary: str
-    primary_trace_id: str
-    document: bytes
-    digest: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -369,7 +359,7 @@ class LiveManager:
             if max_bytes is not None and len(text) > max_bytes:
                 raise CaptureTooLarge(primary)
             document = text.encode("ascii")
-        return SessionCapture(summary, primary, document, session_digest(facts.session_id, primary, summary, document))
+        return SessionCapture(facts.session_id, primary, summary, document)
 
     # ------------------------------------------------------------ ingest
 

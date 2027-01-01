@@ -14,7 +14,8 @@ from uuid import uuid4
 import pytest
 
 from agentevals.api import run_labels
-from agentevals.storage.captures import capture_digest
+from agentevals.storage import captures
+from agentevals.storage.captures import SessionCapture, capture_digest
 from agentevals.storage.models import (
     Annotation,
     AnnotationQueue,
@@ -94,6 +95,25 @@ async def test_items_round_trip(repo):
     assert await repo.list_items(queue.queue_id, limit=50) == [item]
     assert await repo.get_capture(queue.queue_id, item.item_id) == ("{}", _document())
     assert [(q.name, q.session_ids) for q in await repo.list_queues()] == [("q", ["s"])]
+
+
+async def test_live_capture_reuses_the_digest_and_matches_a_raw_retry(repo, monkeypatch):
+    queue = await _queue(repo)
+    item = _item(queue)
+    document = _document("hello 界")
+    capture = SessionCapture(item.session_id, item.primary_trace_id, item.summary, document)
+    expected = capture_digest(item, document)
+    with monkeypatch.context() as patch:
+        patch.delattr(captures, "session_digest")
+        stored = await repo.add_item(item, capture)
+    assert await repo.queue_captures({item.primary_trace_id}) == [(item.primary_trace_id, queue.queue_id, expected)]
+    assert await repo.add_item(_item(queue), document) == stored
+    assert await repo.get_capture(queue.queue_id, item.item_id) == (item.summary, document)
+    await repo.annotate(queue.queue_id, item.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
+    [(_, digest)] = await repo.snapshot_annotations(queue.queue_id, {item.item_id})
+    assert digest == hashlib.sha256(document).digest()
+    with pytest.raises(ValueError, match="does not match"):
+        await repo.add_item(item.model_copy(update={"summary": '{"evalSetId":"other"}'}), capture)
 
 
 async def test_same_session_id_keeps_the_first_item(repo):

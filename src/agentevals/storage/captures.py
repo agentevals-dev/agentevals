@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from .models import AnnotationQueueItem
 
@@ -15,7 +16,30 @@ _GROUPS = {
 }
 
 
-def capture_digest(item: AnnotationQueueItem, document: bytes) -> bytes:
+@dataclass(frozen=True, slots=True)
+class SessionCapture:
+    """One live snapshot, with the exact JSON encoding returned by join_document."""
+
+    session_id: str
+    primary_trace_id: str
+    summary: str
+    document: bytes
+    digest: bytes = field(init=False)
+
+    def __post_init__(self) -> None:
+        digest = session_digest(self.session_id, self.primary_trace_id, self.summary, self.document)
+        object.__setattr__(self, "digest", digest)
+
+
+def capture_digest(item: AnnotationQueueItem, document: bytes | SessionCapture) -> bytes:
+    if isinstance(document, SessionCapture):
+        if (item.session_id, item.primary_trace_id, item.summary) != (
+            document.session_id,
+            document.primary_trace_id,
+            document.summary,
+        ):
+            raise ValueError("Queue item does not match the live capture")
+        return document.digest
     return session_digest(item.session_id, item.primary_trace_id, item.summary, document)
 
 
@@ -28,10 +52,14 @@ def session_digest(session_id: str, primary_trace_id: str, summary: str, documen
     return digest.digest()
 
 
-def split_document(document: bytes) -> tuple[str, list[tuple[str, str]], bytes]:
-    envelope = json.loads(document)
-    # Match the bytes returned by join_document even if the input used different JSON spacing.
-    document_digest = hashlib.sha256(json.dumps(envelope).encode()).digest()
+def split_document(document: bytes | SessionCapture) -> tuple[str, list[tuple[str, str]], bytes]:
+    if isinstance(document, SessionCapture):
+        envelope = json.loads(document.document)
+        document_digest = hashlib.sha256(document.document).digest()
+    else:
+        envelope = json.loads(document)
+        # Raw imports can use different spacing from the JSON returned by join_document.
+        document_digest = hashlib.sha256(json.dumps(envelope).encode()).digest()
     events = []
     for kind, (resources, scopes, records) in _GROUPS.items():
         for i, resource in enumerate(envelope.get(resources, [])):

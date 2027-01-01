@@ -18,6 +18,7 @@ from agentevals.api import queue_items, run_labels
 from agentevals.api.app import create_app
 from agentevals.api.otlp_app import create_otlp_app
 from agentevals.otel.decode import decode_json_document
+from agentevals.storage import captures
 from agentevals.storage.models import Annotation, RunAnnotation
 from agentevals.storage.repos.memory import MemoryAnnotationRepository
 from agentevals.streaming.manager import LiveManager
@@ -85,7 +86,10 @@ def test_queue_outlives_its_live_session(client, mgr, queue):
 
 def test_adding_a_session_again_returns_the_same_item(client, mgr, queue, monkeypatch):
     _ingest(mgr, "s", "t1")
+    digest = Mock(wraps=captures.session_digest)
+    monkeypatch.setattr(captures, "session_digest", digest)
     first = _add(client, queue)
+    digest.assert_called_once()
     monkeypatch.delattr(MemoryAnnotationRepository, "get_capture")
     again = _add(client, queue)
     assert (first.status_code, again.status_code) == (201, 200)

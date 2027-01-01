@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from ..captures import capture_digest
+from ..captures import SessionCapture, capture_digest
 from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
 from . import AnnotationConflict, AnnotationStorageFull, CaptureConflict, Repos
 
@@ -231,9 +231,10 @@ class MemoryAnnotationRepository:
             self._held -= len(capture.document_gzip)
             del self._captures[key]
 
-    async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
+    async def add_item(self, item: AnnotationQueueItem, document: bytes | SessionCapture) -> AnnotationQueueItem | None:
         key = capture_digest(item, document)
-        compressed = await asyncio.to_thread(gzip.compress, document)
+        data = document.document if isinstance(document, SessionCapture) else document
+        compressed = await asyncio.to_thread(gzip.compress, data)
         async with self._lock:
             items = self._items.get(item.queue_id)
             if items is None:
