@@ -465,14 +465,16 @@ class PostgresAnnotationRepository:
     async def list_queues(self) -> list[AnnotationQueue]:
         rows = await self._pool.fetch(
             f"""
-            SELECT q.*, ARRAY(
-                       SELECT s.session_id FROM {self._members}
-                        WHERE i.queue_id = q.queue_id ORDER BY i.created_at, i.item_id
-                   ) AS session_ids, ARRAY(
-                       SELECT s.trace_id FROM {self._members}
-                        WHERE i.queue_id = q.queue_id ORDER BY i.created_at, i.item_id
-                   ) AS primary_trace_ids
+            SELECT q.*, COALESCE(m.session_ids, ARRAY[]::text[]) AS session_ids,
+                   COALESCE(m.primary_trace_ids, ARRAY[]::text[]) AS primary_trace_ids
               FROM {self._queues} q
+              LEFT JOIN (
+                  SELECT i.queue_id,
+                         array_agg(s.session_id ORDER BY i.created_at, i.item_id) AS session_ids,
+                         array_agg(s.trace_id ORDER BY i.created_at, i.item_id) AS primary_trace_ids
+                    FROM {self._members}
+                   GROUP BY i.queue_id
+              ) m USING (queue_id)
              ORDER BY q.created_at, q.queue_id
             """
         )
@@ -521,7 +523,7 @@ class PostgresAnnotationRepository:
 
     async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
         digest = capture_digest(item, document)
-        envelope, events = await asyncio.to_thread(split_document, document)
+        envelope, events, document_digest = await asyncio.to_thread(split_document, document)
         async with self._pool.acquire() as conn, conn.transaction():
             # Serialize membership checks for this queue, including reused names
             # and traces that have been assigned another session name.
@@ -539,7 +541,7 @@ class PostgresAnnotationRepository:
                 if row["capture_digest"] != digest:
                     raise CaptureConflict
                 return _row_to_item(row)
-            ref = await self._retain(conn, item, digest, envelope, events)
+            ref = await self._retain(conn, item, digest, envelope, events, document_digest)
             await conn.execute(
                 f"""INSERT INTO {self._items} (item_id, queue_id, session_ref, created_at)
                     VALUES ($1, $2, $3, $4)""",
@@ -557,6 +559,7 @@ class PostgresAnnotationRepository:
         digest: bytes,
         envelope: str,
         events: list[tuple[str, str]],
+        document_digest: bytes,
     ) -> UUID:
         candidate = uuid4()
         summary = json.loads(item.summary)
@@ -564,8 +567,8 @@ class PostgresAnnotationRepository:
         ref = await conn.fetchval(
             f"""INSERT INTO {self._sessions}
                 (id, session_id, trace_id, trace_ids, eval_set_id, source, is_complete,
-                 started_at, capture_digest, summary, otlp_envelope)
-                VALUES ($1, $2, $3, $4, $5, 'otlp', true, $6, $7, $8, $9)
+                 started_at, capture_digest, summary, otlp_envelope, document_digest)
+                VALUES ($1, $2, $3, $4, $5, 'otlp', true, $6, $7, $8, $9, $10)
                 ON CONFLICT (capture_digest) DO UPDATE SET capture_digest=EXCLUDED.capture_digest
                 RETURNING id""",
             candidate,
@@ -577,6 +580,7 @@ class PostgresAnnotationRepository:
             digest,
             item.summary,
             envelope,
+            document_digest,
         )
         if ref == candidate:
             await conn.copy_records_to_table(
@@ -651,23 +655,25 @@ class PostgresAnnotationRepository:
         raise AnnotationConflict(_row_to_item(current))
 
     async def snapshot_annotations(self, queue_id: UUID, item_ids: set[UUID]) -> list[tuple[RunAnnotation, bytes]]:
-        # A concurrent deletion must not remove some documents after we have read the labels.
+        # Older captures still need their events in the same snapshot as the labels.
         async with self._pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-            rows = conn.cursor(
+            rows = await conn.fetch(
                 f"""
-                SELECT s.id, s.otlp_envelope, s.trace_id, s.session_id, i.label, i.comment, i.annotated_at
+                SELECT s.id, s.document_digest, s.trace_id, s.session_id, i.label, i.comment, i.annotated_at
                   FROM {self._members}
                  WHERE i.queue_id = $1 AND i.label IS NOT NULL AND i.item_id = ANY($2::uuid[])
                  ORDER BY i.created_at, i.item_id
                 """,
                 queue_id,
                 list(item_ids),
-                prefetch=1,
             )
             labels = []
-            async for row in rows:
-                events = await self._session_events(conn, row["id"])
-                digest = await asyncio.to_thread(_document_digest, row["otlp_envelope"], events)
+            for row in rows:
+                digest = row["document_digest"]
+                if digest is None:
+                    envelope = await conn.fetchval(f"SELECT otlp_envelope FROM {self._sessions} WHERE id=$1", row["id"])
+                    events = await self._session_events(conn, row["id"])
+                    digest = await asyncio.to_thread(_document_digest, envelope, events)
                 labels.append((RunAnnotation(**dict(row)), digest))
             return labels
 

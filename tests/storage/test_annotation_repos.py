@@ -337,6 +337,47 @@ async def postgres():
         yield repo
 
 
+async def test_queue_list_keeps_empty_queues_and_pairs_tied_items(postgres):
+    repo = postgres
+    queue = await _queue(repo)
+    empty = await _queue(repo)
+    items = [_item(queue, "a", "z"), _item(queue, "b", "y")]
+    for item in items:
+        item.created_at = NOW
+        await repo.add_item(item, _document(item.session_id))
+    queues = {q.queue_id: q for q in await repo.list_queues()}
+    assert queues[empty.queue_id] == empty
+    listing = queues[queue.queue_id]
+    assert list(zip(listing.session_ids, listing.primary_trace_ids, strict=True)) == [
+        (item.session_id, item.primary_trace_id) for item in sorted(items, key=lambda item: item.item_id)
+    ]
+
+
+async def test_snapshot_reuses_export_digest_and_reads_pre_upgrade_captures(postgres, monkeypatch):
+    from agentevals.storage.postgres.migrator import Migrator
+
+    queue = await _queue(postgres)
+    compact = json.dumps(json.loads(_document()), separators=(",", ":")).encode()
+    item = await postgres.add_item(_item(queue), compact)
+    await postgres.annotate(queue.queue_id, item.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
+    _, exported = await postgres.get_capture(queue.queue_id, item.item_id)
+    assert exported == _document()
+    with monkeypatch.context() as patch:
+        patch.delattr(postgres.__class__, "_session_events")
+        labels = await postgres.snapshot_annotations(queue.queue_id, {item.item_id})
+    assert labels[0][1] == hashlib.sha256(exported).digest()
+
+    migrator = Migrator(dsn=os.environ["AGENTEVALS_TEST_DATABASE_URL"], schema=SCHEMA, lock_timeout_s=10)
+    await migrator.down(steps=1)
+    assert await migrator.up() == [4]
+    new = await postgres.add_item(_item(queue, "second"), _document("second"))
+    await postgres.annotate(queue.queue_id, new.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
+    mixed = await postgres.snapshot_annotations(queue.queue_id, {item.item_id, new.item_id})
+    assert mixed[:1] == labels
+    assert mixed[1][1] == hashlib.sha256(_document("second")).digest()
+    assert await postgres.get_capture(queue.queue_id, item.item_id) == ("{}", exported)
+
+
 async def test_downgrade_refuses_new_queue_without_marking_schema_dirty(postgres):
     repo = postgres
     import asyncpg
@@ -346,7 +387,7 @@ async def test_downgrade_refuses_new_queue_without_marking_schema_dirty(postgres
     migrator = Migrator(dsn=os.environ["AGENTEVALS_TEST_DATABASE_URL"], schema=SCHEMA, lock_timeout_s=10)
     async with repo._pool.acquire() as conn, conn.transaction():
         await conn.execute(f"INSERT INTO {SCHEMA}.annotation_queue(queue_id,name) VALUES(gen_random_uuid(),'keep')")
-        rollback = asyncio.create_task(migrator.down(steps=1))
+        rollback = asyncio.create_task(migrator.down(steps=2))
         async with asyncio.timeout(5):
             # PostgreSQL lock waits are observable only through the server.
             while not rollback.done():
@@ -358,7 +399,7 @@ async def test_downgrade_refuses_new_queue_without_marking_schema_dirty(postgres
         await rollback
     assert [q.name for q in await repo.list_queues()] == ["keep"]
     assert not (await migrator.status()).dirty
-    assert await migrator.up() == []
+    assert await migrator.up() == [4]
 
 
 async def test_live_updates_cannot_replace_a_retained_session(postgres):

@@ -28,8 +28,10 @@ def session_digest(session_id: str, primary_trace_id: str, summary: str, documen
     return digest.digest()
 
 
-def split_document(document: bytes) -> tuple[str, list[tuple[str, str]]]:
+def split_document(document: bytes) -> tuple[str, list[tuple[str, str]], bytes]:
     envelope = json.loads(document)
+    # Match the bytes returned by join_document even if the input used different JSON spacing.
+    document_digest = hashlib.sha256(json.dumps(envelope).encode()).digest()
     events = []
     for kind, (resources, scopes, records) in _GROUPS.items():
         for i, resource in enumerate(envelope.get(resources, [])):
@@ -40,7 +42,7 @@ def split_document(document: bytes) -> tuple[str, list[tuple[str, str]]]:
                     payload = {"resource": i, "scope": j, "json": json.dumps(record)}
                     events.append((kind, json.dumps(payload)))
                 scope[records] = []
-    return json.dumps(envelope), events
+    return json.dumps(envelope), events, document_digest
 
 
 def join_document(envelope: str, events: Iterable[tuple[str, str]]) -> bytes:

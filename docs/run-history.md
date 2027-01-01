@@ -99,7 +99,11 @@ Run detail is an *evaluation record*, not a full trace record. It faithfully sho
 
 Adding a completed session to a queue retains its summary and trace, including any recorded prompts, responses and tool arguments. Queues that reference the same version share that data and keep independent labels. The server rebuilds the conversation from the saved spans and logs when you open it. Deleting the last queue item that references a version removes its saved trace. In-memory queues disappear on restart.
 
-**Postgres upgrade from 0.20.1.** Back up the database and stop older writers before migration 000003. Allow a maintenance window for rewriting the session and event tables. The migration gives existing sessions internal UUIDs and reconnects their events while preserving public session names, runs and results. Older writers depend on unique session names and cannot run alongside this schema. Verify the migration before resuming traffic. A downgrade to 000002 requires empty queues, no retained versions and no saved run annotations. Restore the backup if you need to revert after creating annotation data, accounting for any writes since the backup.
+**Postgres upgrade from 0.20.1.** Back up the database and stop older writers before migration 000003. Allow a maintenance window for rewriting the session and event tables. The migration gives existing sessions internal UUIDs and reconnects their events while preserving public session names, runs and results. Older writers depend on unique session names and cannot run alongside this schema. Verify the migration before resuming traffic.
+
+Migration 000004 stores a fingerprint of each new trace export to speed up label matching. Earlier captures still use their saved events to calculate the fingerprint when needed.
+
+**Downgrade to 000002.** The database must contain no queues (even empty ones), no retained versions and no saved run annotations. Each rollback step commits separately. If 000004 rolls back and 000003 refuses to drop annotation data, the database remains at 000003. Run `agentevals migrate up` before resuming service on the current version. Restore the backup if you need to revert after creating annotation data, accounting for any writes since the backup.
 
 When you score a queue, the server reads its annotations at the start of the evaluation. The run keeps a copy of the annotations for the sessions that it scored. If you change or delete the queue later, the run still shows these annotations.
 
