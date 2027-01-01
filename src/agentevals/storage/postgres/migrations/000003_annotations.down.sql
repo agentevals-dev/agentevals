@@ -18,10 +18,10 @@ DROP INDEX IF EXISTS {schema}.session_trace_id_idx, {schema}.session_name_idx;
 
 ALTER TABLE {schema}.session_event ADD COLUMN session_id TEXT;
 UPDATE {schema}.session_event e SET session_id = s.session_id
-    FROM {schema}.session s WHERE e.session_ref = s.id;
+    FROM {schema}.session s WHERE e.session_uuid = s.session_uuid;
 ALTER TABLE {schema}.session_event ALTER COLUMN session_id SET NOT NULL;
-ALTER TABLE {schema}.session_event DROP COLUMN session_ref;
-ALTER TABLE {schema}.session DROP COLUMN id, DROP COLUMN capture_digest, DROP COLUMN document_digest,
+ALTER TABLE {schema}.session_event DROP COLUMN session_uuid;
+ALTER TABLE {schema}.session DROP COLUMN session_uuid, DROP COLUMN capture_digest, DROP COLUMN document_digest,
     DROP COLUMN summary, DROP COLUMN otlp_envelope, ADD PRIMARY KEY (session_id);
 ALTER TABLE {schema}.session_event ADD FOREIGN KEY (session_id)
     REFERENCES {schema}.session(session_id) ON DELETE CASCADE;

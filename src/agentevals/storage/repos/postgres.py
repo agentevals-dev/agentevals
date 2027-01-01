@@ -450,7 +450,7 @@ class PostgresAnnotationRepository:
         self._items = f'"{schema}".annotation_queue_item'
         self._sessions = f'"{schema}".session'
         self._events = f'"{schema}".session_event'
-        self._members = f"{self._items} i JOIN {self._sessions} s ON s.id = i.session_ref"
+        self._members = f"{self._items} i JOIN {self._sessions} s USING (session_uuid)"
         self._run_annotations = f'"{schema}".run_annotation'
 
     async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue:
@@ -500,24 +500,24 @@ class PostgresAnnotationRepository:
                 return False
             # Lock shared sessions in a stable order. A concurrent attach or last
             # detach must finish before the next statement counts remaining links.
-            refs = await conn.fetch(
-                f"""SELECT s.id FROM {self._members}
+            locked_sessions = await conn.fetch(
+                f"""SELECT s.session_uuid FROM {self._members}
                     WHERE i.queue_id=$1 AND ($2::uuid IS NULL OR i.item_id=$2)
-                    ORDER BY s.id FOR UPDATE OF s""",
+                    ORDER BY s.session_uuid FOR UPDATE OF s""",
                 queue_id,
                 item_id,
             )
             if item_id is None:
                 await conn.execute(f"DELETE FROM {self._queues} WHERE queue_id=$1", queue_id)
-            elif refs:
+            elif locked_sessions:
                 await conn.execute(f"DELETE FROM {self._items} WHERE queue_id=$1 AND item_id=$2", queue_id, item_id)
             else:
                 return False
             await conn.execute(
                 f"""DELETE FROM {self._sessions} s
-                    WHERE s.id=ANY($1::uuid[]) AND s.capture_digest IS NOT NULL
-                    AND NOT EXISTS (SELECT 1 FROM {self._items} WHERE session_ref=s.id)""",
-                [row["id"] for row in refs],
+                    WHERE s.session_uuid=ANY($1::uuid[]) AND s.capture_digest IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM {self._items} i WHERE i.session_uuid=s.session_uuid)""",
+                [row["session_uuid"] for row in locked_sessions],
             )
             return True
 
@@ -541,13 +541,13 @@ class PostgresAnnotationRepository:
                 if row["capture_digest"] != digest:
                     raise CaptureConflict
                 return _row_to_item(row)
-            ref = await self._retain(conn, item, digest, envelope, events, document_digest)
+            session_uuid = await self._retain(conn, item, digest, envelope, events, document_digest)
             await conn.execute(
-                f"""INSERT INTO {self._items} (item_id, queue_id, session_ref, created_at)
+                f"""INSERT INTO {self._items} (item_id, queue_id, session_uuid, created_at)
                     VALUES ($1, $2, $3, $4)""",
                 item.item_id,
                 item.queue_id,
-                ref,
+                session_uuid,
                 item.created_at,
             )
             return item
@@ -564,13 +564,13 @@ class PostgresAnnotationRepository:
         candidate = uuid4()
         summary = json.loads(item.summary)
         started = summary.get("startedAt")
-        ref = await conn.fetchval(
+        session_uuid = await conn.fetchval(
             f"""INSERT INTO {self._sessions}
-                (id, session_id, trace_id, trace_ids, eval_set_id, source, is_complete,
+                (session_uuid, session_id, trace_id, trace_ids, eval_set_id, source, is_complete,
                  started_at, capture_digest, summary, otlp_envelope, document_digest)
                 VALUES ($1, $2, $3, $4, $5, 'otlp', true, $6, $7, $8, $9, $10)
                 ON CONFLICT (capture_digest) DO UPDATE SET capture_digest=EXCLUDED.capture_digest
-                RETURNING id""",
+                RETURNING session_uuid""",
             candidate,
             item.session_id,
             item.primary_trace_id,
@@ -582,14 +582,14 @@ class PostgresAnnotationRepository:
             envelope,
             document_digest,
         )
-        if ref == candidate:
+        if session_uuid == candidate:
             await conn.copy_records_to_table(
                 "session_event",
                 schema_name=self._schema,
-                columns=("session_ref", "kind", "payload"),
-                records=((ref, kind, payload) for kind, payload in events),
+                columns=("session_uuid", "kind", "payload"),
+                records=((session_uuid, kind, payload) for kind, payload in events),
             )
-        return ref
+        return session_uuid
 
     async def list_items(
         self, queue_id: UUID, *, limit: int, after: tuple[datetime, UUID] | None = None
@@ -613,19 +613,19 @@ class PostgresAnnotationRepository:
     async def get_capture(self, queue_id: UUID, item_id: UUID) -> tuple[str, bytes] | None:
         async with self._pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
             row = await conn.fetchrow(
-                f"""SELECT s.id, s.summary, s.otlp_envelope FROM {self._members}
+                f"""SELECT s.session_uuid, s.summary, s.otlp_envelope FROM {self._members}
                     WHERE i.queue_id=$1 AND i.item_id=$2""",
                 queue_id,
                 item_id,
             )
             if row is None:
                 return None
-            events = await self._session_events(conn, row["id"])
+            events = await self._session_events(conn, row["session_uuid"])
         return row["summary"], await asyncio.to_thread(join_document, row["otlp_envelope"], events)
 
-    async def _session_events(self, conn: asyncpg.Connection, session_ref: UUID) -> list[asyncpg.Record]:
+    async def _session_events(self, conn: asyncpg.Connection, session_uuid: UUID) -> list[asyncpg.Record]:
         return await conn.fetch(
-            f"SELECT kind, payload FROM {self._events} WHERE session_ref=$1 ORDER BY event_id", session_ref
+            f"SELECT kind, payload FROM {self._events} WHERE session_uuid=$1 ORDER BY event_id", session_uuid
         )
 
     async def annotate(
@@ -634,7 +634,7 @@ class PostgresAnnotationRepository:
         row = await self._pool.fetchrow(
             f"""
             UPDATE {self._items} i SET label = $3, comment = $4, annotated_at = $5
-             FROM {self._sessions} s WHERE i.session_ref=s.id AND i.queue_id = $1 AND i.item_id = $2
+             FROM {self._sessions} s WHERE i.session_uuid=s.session_uuid AND i.queue_id = $1 AND i.item_id = $2
                AND annotated_at IS NOT DISTINCT FROM $6
             RETURNING {_ITEM_COLUMNS}
             """,
@@ -659,7 +659,7 @@ class PostgresAnnotationRepository:
         async with self._pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
             rows = await conn.fetch(
                 f"""
-                SELECT s.id, s.document_digest, s.trace_id, s.session_id, i.label, i.comment, i.annotated_at
+                SELECT s.session_uuid, s.document_digest, s.trace_id, s.session_id, i.label, i.comment, i.annotated_at
                   FROM {self._members}
                  WHERE i.queue_id = $1 AND i.label IS NOT NULL AND i.item_id = ANY($2::uuid[])
                  ORDER BY i.created_at, i.item_id
@@ -671,8 +671,10 @@ class PostgresAnnotationRepository:
             for row in rows:
                 digest = row["document_digest"]
                 if digest is None:
-                    envelope = await conn.fetchval(f"SELECT otlp_envelope FROM {self._sessions} WHERE id=$1", row["id"])
-                    events = await self._session_events(conn, row["id"])
+                    envelope = await conn.fetchval(
+                        f"SELECT otlp_envelope FROM {self._sessions} WHERE session_uuid=$1", row["session_uuid"]
+                    )
+                    events = await self._session_events(conn, row["session_uuid"])
                     digest = await asyncio.to_thread(_document_digest, envelope, events)
                 labels.append((RunAnnotation(**dict(row)), digest))
             return labels

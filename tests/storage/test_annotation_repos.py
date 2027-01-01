@@ -304,6 +304,13 @@ async def test_shared_capture_lives_until_last_reference(repo):
     else:
         assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session") == 2
         assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session_event") == 2
+        rows = await repo._pool.fetch(f"""
+            SELECT item_id, session_uuid FROM {SCHEMA}.annotation_queue_item
+            JOIN {SCHEMA}.session USING (session_uuid)
+            JOIN {SCHEMA}.session_event USING (session_uuid)
+        """)
+        versions = {row["item_id"]: row["session_uuid"] for row in rows}
+        assert versions[left.item_id] == versions[right.item_id] != versions[changed.item_id]
     await repo.delete_queue(a.queue_id)
     assert await repo.get_capture(b.queue_id, right.item_id) == ("{}", _document())
     await repo.delete_item(b.queue_id, right.item_id)

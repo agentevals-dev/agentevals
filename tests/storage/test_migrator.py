@@ -223,7 +223,7 @@ async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
             "USING btree (queue_id, created_at, item_id)",
         } <= indexes
         rows = await conn.fetch(f"""SELECT e.event_id, s.session_id, e.kind, e.payload, e.received_at
-            FROM {schema}.session s JOIN {schema}.session_event e ON e.session_ref=s.id ORDER BY e.event_id""")
+            FROM {schema}.session s JOIN {schema}.session_event e USING (session_uuid) ORDER BY e.event_id""")
         assert rows == original_events
         assert await conn.fetchval(f"SELECT count(document_digest) FROM {schema}.session") == 0
         columns = ", ".join(original_sessions[0].keys())
