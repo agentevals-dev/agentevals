@@ -189,6 +189,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
           progressMessage: '',
           errors: [],
           annotationWarning: null,
+          results: [],
           tableRows: initialRows,
           expectedTraceCount: state.traceFiles.length,
           currentView: 'dashboard',

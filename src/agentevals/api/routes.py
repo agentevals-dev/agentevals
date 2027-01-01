@@ -544,6 +544,8 @@ def _separate_reference(evaluation: Evaluation, reference: list[Trace]) -> bool:
     # A resume link can join differently named sessions across uploaded files.
     # The reference file must form one group of its own, keyed as it is in the dashboard.
     groups = evaluation_groups(evaluation.traces, evaluation.params.group_by, evaluation.eval_set)
+    if len(groups) < 2:
+        return False
     for _, members in groups:
         if members[0].trace_id == evaluation.golden_trace_id:
             return len(members) == len(reference) and {t.trace_id for t in members} == {t.trace_id for t in reference}
@@ -630,7 +632,7 @@ async def evaluate_traces_stream(
                 golden_trace_id=golden_trace_id,
             )
             if golden_trace_id and not _separate_reference(evaluation, reference):
-                yield _sse_error("The golden session must be a separate conversation. Choose another reference.")
+                yield _sse_error("The golden session must be a separate conversation. Include a candidate to score.")
                 return
             async for frame in _sse_evaluation(evaluation, request):
                 yield frame

@@ -221,6 +221,9 @@ export function LiveStreamingView() {
       );
 
       const validTraceFiles = traceFiles.filter((f): f is File => f !== null);
+      if (validTraceFiles.length < 2) {
+        throw new Error('Only the reference trace is available. Include another session to score and retry.');
+      }
 
       if (import.meta.env.DEV) {
         console.log(`Loaded ${validTraceFiles.length} trace files and 1 eval set`);

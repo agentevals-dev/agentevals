@@ -429,6 +429,18 @@ def test_a_run_keeps_the_annotations_of_its_sessions(mgr, monkeypatch):
     assert client.get(f"/api/runs/{uuid4()}/annotations").status_code == 404
 
 
+def test_reference_alone_cannot_create_an_empty_run(client):
+    reference = request([chat("a")], named("reference"))
+    config = json.dumps({"evaluators": [{"name": "tool_call_count_v1", "type": "builtin"}]})
+    response = client.post(
+        "/api/evaluate/stream",
+        files={"trace_files": ("reference.json", json.dumps(reference), "application/json")},
+        data={"config": config, "golden_trace_id": tid("a")},
+    )
+    [frame] = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+    assert "candidate to score" in frame["error"]
+
+
 @pytest.mark.parametrize("golden", ["a", "b"])
 def test_a_resumed_turn_cannot_be_scored_against_itself(client, golden):
     initial = request([agent("a", "a1"), chat("a", parent="a1")], named("initial"))
