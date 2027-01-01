@@ -99,6 +99,10 @@ Run detail is an *evaluation record*, not a full trace record. It faithfully sho
 
 Adding a completed session to a queue retains its summary and trace, including any recorded prompts, responses and tool arguments. Queues that reference the same version share that data and keep independent labels. The server rebuilds the conversation from the saved spans and logs when you open it. Deleting the last queue item that references a version removes its saved trace. In-memory queues disappear on restart.
 
+Postgres has no automatic expiration or total size limit for saved traces. Storage grows with the number and size of distinct versions still in queues. Remove unused items or queues to release their traces. Runs keep their own copies of the labels.
+
+If Live shows **Updated since queued**, the saved conversation and its label still describe the earlier version. To keep both versions, add the updated session to another queue. To replace the old version in the same queue, remove the old item first. This deletes its queue label.
+
 **Postgres upgrade from 0.20.1.** Back up the database before migration 000003. It creates the queue, capture and run annotation tables without rewriting existing sessions or events.
 
 Each queue item references a saved version by `capture_id`. The `session_capture` table stores the summary, exported trace and two fingerprints. The capture fingerprint identifies a saved version, including its summary. The document fingerprint matches the exported trace to the file used for scoring.
@@ -107,7 +111,9 @@ Each queue item references a saved version by `capture_id`. The `session_capture
 
 When you score a queue, the server reads its annotations at the start of the evaluation. The run keeps a copy of the annotations for the sessions that it scored. If you change or delete the queue later, the run still shows these annotations.
 
-If the server cannot read or save the annotations, scoring continues. The dashboard and the saved run show a warning. If saving annotations fails, the dashboard still shows the labels it read, but Run History has no copy. An unlabelled queue or an edited trace does not trigger this warning.
+If the server cannot read or save the annotations, scoring continues. The dashboard and the saved run show a warning. If saving annotations fails, the dashboard still shows the labels it read, but Run History has no copy. An unlabelled queue produces no warning.
+
+Editing a trace in the browser shows a warning and disconnects the entire evaluation from the queue. If an API client keeps the queue link, only byte-for-byte matches can carry labels. The server warns when a labelled file changed or is missing. If a trace ID appears more than once, the server skips all queue labels and warns because it cannot safely distinguish the copies.
 
 ## Agent identity and grouping
 

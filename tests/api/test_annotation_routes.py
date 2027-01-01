@@ -187,6 +187,24 @@ def test_queue_changes_compare_each_saved_copy(client, mgr, queue, monkeypatch):
     assert client.post(f"{BASE}/changes", json={"sessions": {"s": tid("t1")}}).json()["data"] == {}
 
 
+def test_one_failed_comparison_does_not_hide_other_changes(client, mgr, queue, monkeypatch):
+    for name, trace in (("a", "t1"), ("b", "t2")):
+        _ingest(mgr, name, trace)
+        _add(client, queue, name, trace).raise_for_status()
+    _ingest(mgr, "b", "t3", start=3000, end=4000)
+    compare = mgr.capture_fingerprint
+
+    async def fail_first(session):
+        if session.session_id == "a":
+            raise ValueError("cannot export")
+        return await compare(session)
+
+    monkeypatch.setattr(mgr, "capture_fingerprint", fail_first)
+    response = client.post(f"{BASE}/changes", json={"sessions": {"a": tid("t1"), "b": tid("t2")}})
+    assert response.status_code == 200
+    assert response.json()["data"] == {tid("t2"): [queue.rsplit("/", 1)[1]]}
+
+
 def test_a_session_that_grew_is_refused(client, mgr, queue):
     _ingest(mgr, "s", "t1")
     _add(client, queue)
@@ -506,8 +524,11 @@ def test_golden_session_is_returned_for_charts_but_excluded_from_run_scores_and_
     [
         ("none", None, 1),
         ("unlabelled", None, 0),
+        ("edited", "Queue labels were skipped", 0),
         ("read", "Queue annotations could not be read", 0),
         ("write", "Queue annotations could not be saved", 1),
+        ("write_partial", "Queue annotations could not be saved", 1),
+        ("run_partial", "The run could not be saved completely", 1),
         ("run", "The run could not be saved completely", 1),
         ("status", "The run could not be saved completely", 1),
     ],
@@ -525,6 +546,15 @@ def test_annotation_failures_warn_without_failing_scores(client, mgr, queue, mon
     path = f"{queue}/items/{item_id}"
     if failure != "unlabelled":
         client.put(f"{path}/annotation", json={"label": "looks_correct"}).raise_for_status()
+    item_ids = [item_id]
+    partial = failure.endswith("_partial")
+    if partial:
+        failure = failure.removesuffix("_partial")
+        # Request two labelled items but upload only the first file.
+        _ingest(mgr, "other", "t2")
+        other = _add(client, queue, "other", "t2").json()["data"]["itemId"]
+        client.put(f"{queue}/items/{other}/annotation", json={"label": "looks_correct"}).raise_for_status()
+        item_ids.append(other)
     broken = AsyncMock(side_effect=RuntimeError("private database details"))
     if failure == "read":
         monkeypatch.setattr(repo, "snapshot_annotations", broken)
@@ -535,20 +565,26 @@ def test_annotation_failures_warn_without_failing_scores(client, mgr, queue, mon
     elif failure == "status":
         monkeypatch.setattr(repos.runs, "update_status", broken)
 
+    document = client.get(f"{path}/trace").content
+    if failure == "edited":
+        document += b"\n"
     response = client.post(
         "/api/evaluate/stream",
-        files={"trace_files": ("s.json", client.get(f"{path}/trace").content, "application/json")},
+        files={"trace_files": ("s.json", document, "application/json")},
         data={
             "config": json.dumps({"evaluators": [{"name": "tool_call_count_v1", "type": "builtin"}]}),
             "annotation_queue_id": queue.rsplit("/", 1)[1],
-            "annotation_item_ids": json.dumps([item_id]),
+            "annotation_item_ids": json.dumps(item_ids),
         },
     )
     done = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")][-1]
     assert done["result"]["errors"] == []
     assert len(done["annotations"]) == visible
     assert "private database details" not in response.text
-    if warning:
+    if partial:
+        assert "changed or missing" in done["annotationWarning"]
+        assert warning in done["annotationWarning"]
+    elif warning:
         assert done["annotationWarning"].startswith(warning)
     else:
         assert done.get("annotationWarning") is None
@@ -608,13 +644,13 @@ def test_memory_mode_returns_the_labels_read_at_the_start(client, mgr, queue):
     traces.append(("trace_files", ("copy.json", unchanged[1][1] + b"\n", "application/json")))
     both_copies = evaluate(annotation_queue_id=queue_id, annotation_item_ids=json.dumps(list(items.values())))
     assert both_copies["annotations"] == []
-    assert not both_copies.get("annotationWarning")
+    assert "same ID" in both_copies["annotationWarning"]
     traces.pop()
 
     traces[0] = ("trace_files", ("s.json", unchanged[1][1] + b"\n", "application/json"))
     edited = evaluate(annotation_queue_id=queue_id, annotation_item_ids=json.dumps(list(items.values())))
     assert [a["comment"] for a in edited["annotations"]] == ["other"]
-    assert not edited.get("annotationWarning")
+    assert "changed or missing" in edited["annotationWarning"]
 
 
 async def test_unlabelled_items_skip_upload_and_capture_reads(monkeypatch):
@@ -622,7 +658,7 @@ async def test_unlabelled_items_skip_upload_and_capture_reads(monkeypatch):
     digest = Mock()
     monkeypatch.setattr(run_labels, "_file_digest", digest)
     source = run_labels.LabelSource(uuid4(), [uuid4()])
-    assert await run_labels.snapshot_labels(repo, source, ["unused.json"], []) == []
+    assert await run_labels.snapshot_labels(repo, source, ["unused.json"], []) == ([], None)
     digest.assert_not_called()
 
 
@@ -634,7 +670,7 @@ async def test_duplicate_item_ids_are_looked_up_once(tmp_path):
     path.write_bytes(b"{}")
     repo = MemoryAnnotationRepository()
     repo.snapshot_annotations = AsyncMock(return_value=[(label, hashlib.sha256(b"{}").digest())])
-    assert await run_labels.snapshot_labels(repo, source, [str(path)], []) == [label]
+    assert await run_labels.snapshot_labels(repo, source, [str(path)], []) == ([label], None)
     repo.snapshot_annotations.assert_awaited_once_with(source.queue_id, set(source.item_ids))
 
 
@@ -642,7 +678,9 @@ async def test_unreadable_queue_labels_do_not_stop_the_evaluation():
     repo = MemoryAnnotationRepository()
     repo.snapshot_annotations = AsyncMock(side_effect=RuntimeError("database gone"))
     source = run_labels.LabelSource(uuid4(), [uuid4()])
-    assert await run_labels.snapshot_labels(repo, source, [], []) is None
+    labels, warning = await run_labels.snapshot_labels(repo, source, [], [])
+    assert labels == []
+    assert "could not be read" in warning
     repo.snapshot_annotations.assert_awaited_once()
 
 

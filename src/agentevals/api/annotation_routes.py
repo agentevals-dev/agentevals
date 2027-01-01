@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -28,6 +29,8 @@ from .queue_items import AddItemRequest, AnnotateRequest, CreateQueueRequest, It
 from .streaming_routes import eval_set_data
 from .v1alpha1 import views_pb2
 from .views import turn_view
+
+logger = logging.getLogger(__name__)
 
 annotation_router = APIRouter(prefix="/annotation-queues", tags=["annotations"])
 
@@ -94,7 +97,12 @@ async def queue_changes(
         session = manager.sessions.get(name)
         if session is None or trace not in saved or trace not in session.trace_ids:
             continue
-        current = await manager.capture_fingerprint(session)
+        try:
+            current = await manager.capture_fingerprint(session)
+        except Exception:
+            # Omit this trace so Live shows "Comparison unavailable" for it alone.
+            logger.exception("Could not compare queued trace %s", trace)
+            continue
         if current and current[0] == trace:
             changed[trace] = [queue for queue, digest in saved[trace] if digest != current[1]]
     return StandardResponse(data=changed)

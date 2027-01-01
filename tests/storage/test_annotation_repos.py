@@ -291,8 +291,9 @@ async def test_deleting_the_queue_during_upload_verification_keeps_all_labels(re
         return digest(path)
 
     monkeypatch.setattr(run_labels, "_file_digest", delete_before_hashing)
-    labels = await run_labels.snapshot_labels(repo, run_labels.LabelSource(queue.queue_id, ids), paths, [])
+    labels, warning = await run_labels.snapshot_labels(repo, run_labels.LabelSource(queue.queue_id, ids), paths, [])
     assert await repo.list_queues() == []
+    assert warning is None
     assert [label.session_id for label in labels] == ["a", "b"]
 
 
@@ -414,6 +415,17 @@ async def test_snapshot_uses_the_saved_export_digest(repo, monkeypatch):
         patch.delattr(gzip, "decompress")
         labels = await repo.snapshot_annotations(queue.queue_id, {item.item_id})
     assert labels[0][1] == hashlib.sha256(exported).digest()
+
+
+async def test_annotation_sql_can_be_replayed_with_existing_items(postgres):
+    from agentevals.storage.postgres.migrator import _apply_schema, discover_migrations
+
+    queue = await _queue(postgres)
+    item = await _add(postgres, _item(queue), _document())
+    migration = next(m for m in discover_migrations() if m.version == 3)
+    await postgres._pool.execute(_apply_schema(migration.up_sql, SCHEMA))
+    assert await postgres.list_items(queue.queue_id, limit=1) == [item]
+    assert await postgres.get_capture(queue.queue_id, item.item_id) == (item.summary, _document())
 
 
 async def test_retained_session_requires_a_document_digest(postgres):

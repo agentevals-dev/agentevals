@@ -175,9 +175,9 @@ async def stream_evaluation(
                     item.result.run_id = str(run.run_id)
                     item.annotation_warning = (run.summary or {}).get("annotation_warning")
                 elif run_service is not None and item.annotations:
-                    item.annotation_warning = (
-                        "The run could not be saved completely. Its annotations may be missing from Run History."
-                    )
+                    message = "The run could not be saved completely. Its annotations may be missing from Run History."
+                    warning = item.annotation_warning
+                    item.annotation_warning = f"{warning} {message}" if warning else message
                 yield item
                 return
             yield item

@@ -1,5 +1,5 @@
 -- One immutable export per saved version. Queues share it while keeping their own labels.
-CREATE TABLE {schema}.session_capture (
+CREATE TABLE IF NOT EXISTS {schema}.session_capture (
     capture_id       UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
     session_id       TEXT        NOT NULL,
     trace_id         TEXT        NOT NULL,
@@ -10,8 +10,8 @@ CREATE TABLE {schema}.session_capture (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX session_capture_name_idx ON {schema}.session_capture(session_id);
-CREATE INDEX session_capture_trace_id_idx ON {schema}.session_capture(trace_id);
+CREATE INDEX IF NOT EXISTS session_capture_session_id_idx ON {schema}.session_capture(session_id);
+CREATE INDEX IF NOT EXISTS session_capture_trace_id_idx ON {schema}.session_capture(trace_id);
 
 CREATE TABLE IF NOT EXISTS {schema}.annotation_queue (
     queue_id   UUID        PRIMARY KEY,
@@ -31,8 +31,8 @@ CREATE TABLE IF NOT EXISTS {schema}.annotation_queue_item (
     CONSTRAINT annotation_queue_item_capture UNIQUE (queue_id, capture_id)
 );
 
-CREATE INDEX annotation_queue_item_capture_id_idx ON {schema}.annotation_queue_item(capture_id);
-CREATE INDEX annotation_queue_item_page_idx ON {schema}.annotation_queue_item(queue_id, created_at, item_id);
+CREATE INDEX IF NOT EXISTS annotation_queue_item_capture_id_idx ON {schema}.annotation_queue_item(capture_id);
+CREATE INDEX IF NOT EXISTS annotation_queue_item_page_idx ON {schema}.annotation_queue_item(queue_id, created_at, item_id);
 
 -- The annotations a run was scored with. A copy, so the run keeps them when its queue changes or is deleted.
 

@@ -607,10 +607,7 @@ async def evaluate_traces_stream(
             if label_source:
                 # Read before scoring, so later edits do not change what the run keeps.
                 repo = getattr(request.app.state, "annotations", None)
-                annotations = await snapshot_labels(repo, label_source, trace_paths, traces)
-                if annotations is None:
-                    annotations = []
-                    annotation_warning = "Queue annotations could not be read. This evaluation has no labels."
+                annotations, annotation_warning = await snapshot_labels(repo, label_source, trace_paths, traces)
             eval_set = None
             if eval_set_path:
                 try:

@@ -158,7 +158,8 @@ class RunService:
                 await self._annotations.add_run_annotations(run_id, annotations)
             except Exception:
                 logger.exception("Failed to copy annotations to run %s; the run is still recorded", run_id)
-                annotation_warning = "Queue annotations could not be saved with this run."
+                message = "Queue annotations could not be saved with this run."
+                annotation_warning = f"{annotation_warning} {message}" if annotation_warning else message
 
         summary = summarize_run_result(run_result)
         if annotation_warning:

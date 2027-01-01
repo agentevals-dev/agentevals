@@ -43,24 +43,26 @@ def parse_label_source(queue_id: str | None, item_ids: str | None) -> LabelSourc
 
 async def snapshot_labels(
     repo: AnnotationRepository | None, source: LabelSource, trace_paths: list[str], traces: list[Trace]
-) -> list[RunAnnotation] | None:
-    """The labels of the items whose saved trace was uploaded unchanged, as they are now.
-    None means the read failed. An empty list means no labels apply."""
-    if len({t.trace_id for t in traces}) < len(traces):
-        # A trace id in two files merges an unchanged copy with an edited one; no label is safe then.
-        logger.warning("Not keeping queue labels: a trace id appears in more than one uploaded file")
-        return []
+) -> tuple[list[RunAnnotation], str | None]:
+    """Return labels for unchanged files and a warning if any labels could not be matched."""
+    unavailable = "Queue annotations could not be read. This evaluation has no labels."
     if repo is None:
-        return None
+        return [], unavailable
     try:
         labels = await repo.snapshot_annotations(source.queue_id, set(source.item_ids))
         if not labels:
-            return []
+            return [], None
+        if len({t.trace_id for t in traces}) < len(traces):
+            # A repeated trace ID can merge an unchanged copy with an edited one.
+            return [], "Queue labels were skipped because multiple uploaded traces have the same ID."
         uploaded = {await asyncio.to_thread(_file_digest, p) for p in trace_paths}
-        return [label for label, digest in labels if digest in uploaded]
+        matched = [label for label, digest in labels if digest in uploaded]
+        if len(matched) < len(labels):
+            return matched, "Queue labels were skipped for traces that were changed or missing from the upload."
+        return matched, None
     except Exception:
         logger.exception("Failed to read the annotations of queue %s; the evaluation keeps none", source.queue_id)
-        return None
+        return [], unavailable
 
 
 def labels_of_results(annotations: list[RunAnnotation], result: RunResult) -> list[RunAnnotation]:

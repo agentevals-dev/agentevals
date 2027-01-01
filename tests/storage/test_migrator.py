@@ -217,7 +217,7 @@ async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
         assert await migrator.up() == []
         indexes = {row["indexdef"] for row in await conn.fetch(index_sql, schema)}
         assert {
-            f"CREATE INDEX session_capture_name_idx ON {schema}.session_capture USING btree (session_id)",
+            f"CREATE INDEX session_capture_session_id_idx ON {schema}.session_capture USING btree (session_id)",
             f"CREATE INDEX session_capture_trace_id_idx ON {schema}.session_capture USING btree (trace_id)",
             f"CREATE INDEX annotation_queue_item_page_idx ON {schema}.annotation_queue_item "
             "USING btree (queue_id, created_at, item_id)",

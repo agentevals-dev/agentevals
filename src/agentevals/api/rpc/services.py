@@ -366,7 +366,8 @@ _REFUSAL_CODE = {
 
 
 def _missing(what: Refusal, value: str) -> ApiError:
-    return ApiError(grpc.StatusCode.NOT_FOUND, f"{what.value.split('_')[0].lower()} {value} not found", what.value)
+    noun = {Refusal.QUEUE_NOT_FOUND: "queue", Refusal.ITEM_NOT_FOUND: "item"}[what]
+    return ApiError(grpc.StatusCode.NOT_FOUND, f"{noun} {value} not found", what.value)
 
 
 def _storage_full(exc: Exception) -> ApiError:
