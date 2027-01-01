@@ -213,6 +213,24 @@ def test_running_missing_and_large_sessions_are_refused(client, mgr, queue, monk
     assert _add(client, queue, trace="t2").status_code == 413
 
 
+@pytest.mark.parametrize("estimate", [1, 100_000])
+def test_queue_limit_uses_exported_bytes_and_preserves_live_fingerprint(client, mgr, queue, monkeypatch, estimate):
+    _ingest(mgr, "s", "t1", extra={"text": "界" * 100})
+    session = mgr.sessions["s"]
+    session.nbytes = estimate
+    size = len(json.dumps(mgr.session_document(session)).encode())
+    monkeypatch.setattr(queue_items, "MAX_DOCUMENT_BYTES", size - 1)
+    assert _add(client, queue, trace="stale").status_code == 409
+    assert _add(client, queue).status_code == 413
+    assert "s" not in mgr._digests
+    live = asyncio.run(mgr.capture_fingerprint(session))
+    assert live is not None
+
+    monkeypatch.setattr(queue_items, "MAX_DOCUMENT_BYTES", size)
+    assert _add(client, queue).status_code == 201
+    assert mgr._digests["s"] == live
+
+
 def test_a_session_without_a_trace_is_refused(client, mgr, queue):
     logs = log_request([log_record(trace="only-logs")], named("s"))
     asyncio.run(mgr.ingest_logs(decode_json_document(logs, strict=True)))

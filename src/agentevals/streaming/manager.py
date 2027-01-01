@@ -96,6 +96,21 @@ def _document(session_id: str, traces: list[Trace], extra_logs: list[LogRecord])
     return document
 
 
+class CaptureTooLarge(Exception):
+    def __init__(self, primary_trace_id: str) -> None:
+        self.primary_trace_id = primary_trace_id
+
+
+def _bounded_json(document: dict, limit: int) -> bytes | None:
+    output = bytearray()
+    # The default encoder escapes non-ASCII characters, so each character is one byte.
+    for chunk in json.JSONEncoder().iterencode(document):
+        if len(output) + len(chunk) > limit:
+            return None
+        output.extend(chunk.encode("ascii"))
+    return bytes(output)
+
+
 @dataclass(frozen=True, slots=True)
 class SessionCapture:
     """A session copy that outlives the live store: protojson summary and OTLP/JSON bytes."""
@@ -303,11 +318,13 @@ class LiveManager:
         session_id = session if isinstance(session, str) else session.session_id
         return _document(session_id, *_built(self.store.snapshot(session_id)))
 
-    async def capture(self, session: LiveSession) -> SessionCapture:
+    async def capture(self, session: LiveSession, *, max_bytes: int | None = None) -> SessionCapture:
         """The session's view and export, both from one snapshot."""
         facts = session_facts(session)
         snapshots = self.store.snapshot(session.session_id)
-        capture = await asyncio.to_thread(self._capture, facts, snapshots)
+        # Leave headroom for JSON expansion. The estimate only selects the encoder.
+        incremental = max_bytes is not None and session.nbytes >= max_bytes * 4 // 5
+        capture = await asyncio.to_thread(self._capture, facts, snapshots, max_bytes, incremental)
         # Do not cache an old export if the session changed or was evicted during capture.
         if (
             session.is_complete
@@ -332,7 +349,9 @@ class LiveManager:
             return self._digests.get(key) if self.sessions.get(key) is session else None
 
     @staticmethod
-    def _capture(facts: SessionFacts, snapshots: list[TraceSnapshot]) -> SessionCapture:
+    def _capture(
+        facts: SessionFacts, snapshots: list[TraceSnapshot], max_bytes: int | None = None, incremental: bool = False
+    ) -> SessionCapture:
         # A capture can outlive eviction. Never read or repopulate the live trace cache here.
         traces, extra_logs = _built(snapshots)
         conversation = extract_conversation(traces, facts.session_id)
@@ -340,7 +359,16 @@ class LiveManager:
         view = session_view(facts, conversation, spans, include_turns=False)
         summary = json_format.MessageToJson(view.summary, indent=None)
         primary = conversation.trace_ids[0] if conversation.trace_ids else ""
-        document = json.dumps(_document(facts.session_id, traces, extra_logs)).encode()
+        data = _document(facts.session_id, traces, extra_logs)
+        if incremental and max_bytes is not None:
+            document = _bounded_json(data, max_bytes)
+            if document is None:
+                raise CaptureTooLarge(primary)
+        else:
+            text = json.dumps(data, ensure_ascii=True)
+            if max_bytes is not None and len(text) > max_bytes:
+                raise CaptureTooLarge(primary)
+            document = text.encode("ascii")
         return SessionCapture(summary, primary, document, session_digest(facts.session_id, primary, summary, document))
 
     # ------------------------------------------------------------ ingest

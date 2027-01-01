@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -107,6 +107,25 @@ class TestEventLoop:
         assert mgr.sessions["all"].span_count == 200
 
 
+def test_bounded_json_stops_at_first_oversized_chunk():
+    # Reaching the next value would raise TypeError.
+    assert manager_module._bounded_json({"text": "x" * 100, "unreachable": object()}, 20) is None
+
+
+async def test_capture_switches_encoder_at_four_fifths_of_limit(monkeypatch):
+    mgr = LiveManager()
+    await mgr.ingest_spans(decode_json_document(request([chat()], named("s")), strict=True))
+    session = mgr.sessions["s"]
+    bounded = Mock(wraps=manager_module._bounded_json)
+    monkeypatch.setattr(manager_module, "_bounded_json", bounded)
+    session.nbytes = 7999
+    fast = await mgr.capture(session, max_bytes=10_000)
+    bounded.assert_not_called()
+    session.nbytes = 8000
+    assert await mgr.capture(session, max_bytes=10_000) == fast
+    bounded.assert_called_once()
+
+
 async def test_concurrent_queue_checks_share_one_export(monkeypatch):
     mgr = LiveManager(completion_grace_seconds=0, idle_timeout_seconds=0)
     await mgr.ingest_spans(decode_json_document(request([chat()], named("s")), strict=True))
@@ -167,10 +186,10 @@ async def test_late_log_during_export_does_not_cache_an_old_fingerprint(monkeypa
     release = threading.Event()
     capture = mgr._capture
 
-    def delayed(facts, snapshots):
+    def delayed(facts, snapshots, *args):
         loop.call_soon_threadsafe(started.set)
         assert release.wait(timeout=5)
-        return capture(facts, snapshots)
+        return capture(facts, snapshots, *args)
 
     monkeypatch.setattr(mgr, "_capture", delayed)
     first = asyncio.create_task(mgr.capture_fingerprint(session))

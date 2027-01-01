@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, Field, StringConstraints
 
 from ..storage.models import Annotation, AnnotationLabel, AnnotationQueue, AnnotationQueueItem
 from ..storage.repos import AnnotationRepository, CaptureConflict
-from ..streaming.manager import LiveManager
+from ..streaming.manager import CaptureTooLarge, LiveManager
 from .models import MAX_DOCUMENT_BYTES, CamelModel
 
 # Postgres TEXT cannot hold NUL.
@@ -58,6 +58,15 @@ class ItemRefused(Exception):
         self.message = message
 
 
+def _check_trace(primary_trace_id: str, expected: str) -> None:
+    if not primary_trace_id:
+        raise ItemRefused(Refusal.SESSION_HAS_NO_TRACE, "Session has no trace yet")
+    if expected != primary_trace_id:
+        raise ItemRefused(
+            Refusal.SESSION_CHANGED, "The session changed since the page loaded it. Reload and try again."
+        )
+
+
 async def add_session(
     repo: AnnotationRepository,
     manager: LiveManager,
@@ -71,18 +80,15 @@ async def add_session(
         raise ItemRefused(Refusal.SESSION_NOT_FOUND, "Session not found")
     if not session.is_complete:
         raise ItemRefused(Refusal.SESSION_RUNNING, "Session is still running")
-    capture = await manager.capture(session)
-    if not capture.primary_trace_id:
-        raise ItemRefused(Refusal.SESSION_HAS_NO_TRACE, "Session has no trace yet")
-    if payload.primary_trace_id != capture.primary_trace_id:
-        raise ItemRefused(
-            Refusal.SESSION_CHANGED, "The session changed since the page loaded it. Reload and try again."
-        )
-    if len(capture.document) > MAX_DOCUMENT_BYTES:
+    try:
+        capture = await manager.capture(session, max_bytes=MAX_DOCUMENT_BYTES)
+    except CaptureTooLarge as exc:
+        _check_trace(exc.primary_trace_id, payload.primary_trace_id)
         raise ItemRefused(
             Refusal.SESSION_TOO_LARGE,
             f"Session trace exceeds the {MAX_DOCUMENT_BYTES // 2**20} MB evaluation limit",
-        )
+        ) from exc
+    _check_trace(capture.primary_trace_id, payload.primary_trace_id)
     item = AnnotationQueueItem(
         item_id=uuid4(),
         queue_id=queue_id,
