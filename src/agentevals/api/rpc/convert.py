@@ -37,6 +37,7 @@ from ...storage.models import (
     RunStatus,
 )
 from ..models import MAX_DOCUMENT_BYTES
+from ..queue_items import AnnotateRequest
 from ..redact import redact_run
 from ..v1alpha1 import annotations_pb2, common_pb2, evaluation_pb2, runs_pb2, views_pb2
 from ..views import json_safe
@@ -457,6 +458,24 @@ ANNOTATION_LABEL = {
     "doesnt_look_correct": annotations_pb2.ANNOTATION_LABEL_DOESNT_LOOK_CORRECT,
 }
 ANNOTATION_LABEL_FROM_PB = {v: k for k, v in ANNOTATION_LABEL.items()}
+
+
+def annotate_request_from_pb(request: annotations_pb2.AnnotateQueueItemRequest) -> AnnotateRequest:
+    label = ANNOTATION_LABEL_FROM_PB.get(request.label)
+    if label is None:
+        raise ApiError.invalid("label must be ANNOTATION_LABEL_LOOKS_CORRECT or ANNOTATION_LABEL_DOESNT_LOOK_CORRECT")
+    return AnnotateRequest(label=label, comment=request.comment, replaces=_replaces(request))
+
+
+def _replaces(request: annotations_pb2.AnnotateQueueItemRequest) -> datetime | None:
+    if not request.HasField("replaces"):
+        return None
+    if request.replaces.nanos % 1000:
+        raise ApiError.invalid("replaces must be in whole microseconds")
+    try:
+        return request.replaces.ToDatetime(tzinfo=UTC)
+    except ValueError as exc:
+        raise ApiError.invalid("replaces is not a valid timestamp") from exc
 
 
 def annotation_to_pb(annotation: Annotation) -> annotations_pb2.Annotation:

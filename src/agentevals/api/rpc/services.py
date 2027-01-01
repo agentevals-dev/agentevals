@@ -11,7 +11,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -37,7 +37,7 @@ from ..evaluation import (
     Progress,
     stream_evaluation,
 )
-from ..queue_items import AddItemRequest, AnnotateRequest, CreateQueueRequest, ItemRefused, Refusal, add_session
+from ..queue_items import AddItemRequest, CreateQueueRequest, ItemRefused, Refusal, add_session
 from ..v1alpha1 import (
     annotations_pb2,
     annotations_pb2_grpc,
@@ -373,17 +373,6 @@ def _storage_full(exc: Exception) -> ApiError:
     return ApiError(grpc.StatusCode.RESOURCE_EXHAUSTED, str(exc), REASON_ANNOTATION_STORAGE_FULL)
 
 
-def _replaces(request) -> datetime | None:
-    if not request.HasField("replaces"):
-        return None
-    if request.replaces.nanos % 1000:
-        raise ApiError.invalid("replaces must be in whole microseconds")
-    try:
-        return request.replaces.ToDatetime(tzinfo=UTC)
-    except ValueError as exc:
-        raise ApiError.invalid("replaces is not a valid timestamp") from exc
-
-
 class AnnotationServicer(annotations_pb2_grpc.AnnotationServiceServicer):
     def __init__(self, context: ApiContext) -> None:
         self._context = context
@@ -459,12 +448,7 @@ class AnnotationServicer(annotations_pb2_grpc.AnnotationServiceServicer):
     @rpc()
     async def AnnotateQueueItem(self, request, context):  # noqa: N802
         queue_id, item_id = _uuid(request.queue_id, "queue_id"), _uuid(request.item_id, "item_id")
-        label = convert.ANNOTATION_LABEL_FROM_PB.get(request.label)
-        if label is None:
-            raise ApiError.invalid(
-                "label must be ANNOTATION_LABEL_LOOKS_CORRECT or ANNOTATION_LABEL_DOESNT_LOOK_CORRECT"
-            )
-        payload = AnnotateRequest(label=label, comment=request.comment, replaces=_replaces(request))
+        payload = convert.annotate_request_from_pb(request)
         try:
             item = await self._repo().annotate(queue_id, item_id, payload.to_annotation(), payload.replaces)
         except AnnotationStorageFull as exc:

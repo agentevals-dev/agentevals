@@ -869,6 +869,24 @@ class TestAnnotations:
             await stub.DeleteQueue(annotations_pb2.DeleteQueueRequest(queue_id=queue.queue_id))
         assert error.value.code() == grpc.StatusCode.NOT_FOUND
 
+    async def test_add_queue_item_masks_unexpected_storage_failure(self, channel, context):
+        await _load(context.manager, "weather")
+        stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
+        queue = (await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="q"))).queue
+        request = annotations_pb2.AddQueueItemRequest(
+            queue_id=queue.queue_id, session_id="weather", primary_trace_id=TRACE_ID
+        )
+        add_item = AsyncMock(side_effect=ConnectionError(f"connection to {MARK}.internal refused"))
+        with patch.object(context.annotations, "add_item", add_item):
+            with pytest.raises(grpc.aio.AioRpcError) as error:
+                await stub.AddQueueItem(request)
+
+        add_item.assert_awaited_once()
+        assert error.value.code() == grpc.StatusCode.INTERNAL
+        assert error.value.details() == "internal server error"
+        assert _error_info(error.value) is None
+        assert MARK.encode() not in _trailers(error.value)
+
     async def test_items_page_in_order(self, channel, context):
         stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
         queue = (await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="q"))).queue
