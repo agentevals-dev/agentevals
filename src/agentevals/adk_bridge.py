@@ -133,11 +133,28 @@ def _app_details(turn: Turn) -> AppDetails | None:
     )
 
 
-def to_adk_invocation(turn: Turn) -> Invocation:
+def to_adk_invocation(turn: Turn, *, for_judge: bool = False) -> Invocation:
     user_text = text_of(turn.user_input)
     final_text = text_of(turn.final_output)
     events = []
+    used_ids = {tool.call_id for tool in turn.tool_calls if tool.call_id}
     for tool in turn.tool_calls:
+        call_id = tool.call_id
+        if for_judge and not call_id:
+            index = len(used_ids)
+            call_id = f"agentevals-tool-{index}"
+            while call_id in used_ids:
+                index += 1
+                call_id = f"agentevals-tool-{index}"
+            used_ids.add(call_id)
+        response = _as_dict(tool.result, "result") if tool.result is not None else None
+        if for_judge and tool.is_error and not (response and response.get("error")):
+            error = "Tool execution failed"
+            if tool.error_type and tool.error_type not in {"_OTHER", "TOOL_ERROR"}:
+                error += f": {tool.error_type}"
+            response = {"error": error}
+            if tool.result is not None:
+                response["output"] = tool.result
         author = tool.agent_name or turn.agent_name or "agent"
         events.append(
             InvocationEvent(
@@ -147,14 +164,14 @@ def to_adk_invocation(turn: Turn) -> Invocation:
                     parts=[
                         genai_types.Part(
                             function_call=genai_types.FunctionCall(
-                                id=tool.call_id, name=tool.name, args=_as_dict(tool.arguments, "value")
+                                id=call_id, name=tool.name, args=_as_dict(tool.arguments, "value")
                             )
                         )
                     ],
                 ),
             )
         )
-        if tool.result is not None:
+        if response is not None:
             events.append(
                 InvocationEvent(
                     author=author,
@@ -163,7 +180,7 @@ def to_adk_invocation(turn: Turn) -> Invocation:
                         parts=[
                             genai_types.Part(
                                 function_response=genai_types.FunctionResponse(
-                                    id=tool.call_id, name=tool.name, response=_as_dict(tool.result, "result")
+                                    id=call_id, name=tool.name, response=response
                                 )
                             )
                         ],
@@ -191,8 +208,8 @@ def to_adk_invocation(turn: Turn) -> Invocation:
     )
 
 
-def to_adk_invocations(turns: Sequence[Turn]) -> list[Invocation]:
-    return [to_adk_invocation(t) for t in turns]
+def to_adk_invocations(turns: Sequence[Turn], *, for_judge: bool = False) -> list[Invocation]:
+    return [to_adk_invocation(t, for_judge=for_judge) for t in turns]
 
 
 Interval = tuple[int, int]
