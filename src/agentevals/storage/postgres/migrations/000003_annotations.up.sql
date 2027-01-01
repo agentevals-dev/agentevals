@@ -3,6 +3,7 @@
 ALTER TABLE {schema}.session
     ADD COLUMN id UUID NOT NULL DEFAULT gen_random_uuid(),
     ADD COLUMN capture_digest BYTEA UNIQUE,
+    ADD COLUMN document_digest BYTEA,
     ADD COLUMN summary JSON,
     ADD COLUMN otlp_envelope JSON,
     ADD CONSTRAINT session_capture_complete CHECK (

@@ -655,7 +655,7 @@ class PostgresAnnotationRepository:
         raise AnnotationConflict(_row_to_item(current))
 
     async def snapshot_annotations(self, queue_id: UUID, item_ids: set[UUID]) -> list[tuple[RunAnnotation, bytes]]:
-        # Older captures still need their events in the same snapshot as the labels.
+        # For captures without a saved digest, read events and labels from the same snapshot.
         async with self._pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
             rows = await conn.fetch(
                 f"""

@@ -353,9 +353,7 @@ async def test_queue_list_keeps_empty_queues_and_pairs_tied_items(postgres):
     ]
 
 
-async def test_snapshot_reuses_export_digest_and_reads_pre_upgrade_captures(postgres, monkeypatch):
-    from agentevals.storage.postgres.migrator import Migrator
-
+async def test_snapshot_matches_export_with_and_without_saved_digest(postgres, monkeypatch):
     queue = await _queue(postgres)
     compact = json.dumps(json.loads(_document()), separators=(",", ":")).encode()
     item = await postgres.add_item(_item(queue), compact)
@@ -367,9 +365,7 @@ async def test_snapshot_reuses_export_digest_and_reads_pre_upgrade_captures(post
         labels = await postgres.snapshot_annotations(queue.queue_id, {item.item_id})
     assert labels[0][1] == hashlib.sha256(exported).digest()
 
-    migrator = Migrator(dsn=os.environ["AGENTEVALS_TEST_DATABASE_URL"], schema=SCHEMA, lock_timeout_s=10)
-    await migrator.down(steps=1)
-    assert await migrator.up() == [4]
+    await postgres._pool.execute(f"UPDATE {SCHEMA}.session SET document_digest = NULL")
     new = await postgres.add_item(_item(queue, "second"), _document("second"))
     await postgres.annotate(queue.queue_id, new.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
     mixed = await postgres.snapshot_annotations(queue.queue_id, {item.item_id, new.item_id})
@@ -387,7 +383,7 @@ async def test_downgrade_refuses_new_queue_without_marking_schema_dirty(postgres
     migrator = Migrator(dsn=os.environ["AGENTEVALS_TEST_DATABASE_URL"], schema=SCHEMA, lock_timeout_s=10)
     async with repo._pool.acquire() as conn, conn.transaction():
         await conn.execute(f"INSERT INTO {SCHEMA}.annotation_queue(queue_id,name) VALUES(gen_random_uuid(),'keep')")
-        rollback = asyncio.create_task(migrator.down(steps=2))
+        rollback = asyncio.create_task(migrator.down(steps=1))
         async with asyncio.timeout(5):
             # PostgreSQL lock waits are observable only through the server.
             while not rollback.done():
@@ -399,7 +395,7 @@ async def test_downgrade_refuses_new_queue_without_marking_schema_dirty(postgres
         await rollback
     assert [q.name for q in await repo.list_queues()] == ["keep"]
     assert not (await migrator.status()).dirty
-    assert await migrator.up() == [4]
+    assert await migrator.up() == []
 
 
 async def test_live_updates_cannot_replace_a_retained_session(postgres):

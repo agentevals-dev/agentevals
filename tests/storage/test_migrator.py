@@ -163,14 +163,14 @@ class TestMigratorLive:
 
     async def test_up_then_replay_is_noop(self, migrator):
         applied = await migrator.up()
-        assert applied == [1, 2, 3, 4]
+        assert applied == [1, 2, 3]
         again = await migrator.up()
         assert again == []
 
     async def test_version_after_up(self, migrator):
         await migrator.up()
         status = await migrator.status()
-        assert status.version == 4
+        assert status.version == 3
         assert status.dirty is False
 
     async def test_force_clears_dirty(self, migrator):
@@ -211,11 +211,12 @@ async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
         original_sessions = await conn.fetch(f"SELECT * FROM {schema}.session ORDER BY session_id")
         original_runs = await conn.fetch(f"SELECT * FROM {schema}.run")
         original_results = await conn.fetch(f"SELECT * FROM {schema}.result")
-        assert await migrator.up() == [3, 4]
+        assert await migrator.up() == [3]
         assert await migrator.up() == []
         rows = await conn.fetch(f"""SELECT e.event_id, s.session_id, e.kind, e.payload, e.received_at
             FROM {schema}.session s JOIN {schema}.session_event e ON e.session_ref=s.id ORDER BY e.event_id""")
         assert rows == original_events
+        assert await conn.fetchval(f"SELECT count(document_digest) FROM {schema}.session") == 0
         columns = ", ".join(original_sessions[0].keys())
         assert await conn.fetch(f"SELECT {columns} FROM {schema}.session ORDER BY session_id") == original_sessions
         assert await conn.fetch(f"SELECT * FROM {schema}.run") == original_runs
@@ -224,7 +225,9 @@ async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
         assert (await sessions.get("demo")).metadata == {"key": 1}
         await sessions.upsert(TraceSession(session_id="demo", trace_id="changed", eval_set_id=None))
         assert (await sessions.get("demo")).trace_id == "changed"
-        await migrator.down(steps=2)
+        await migrator.down(steps=1)
+        restored = await conn.fetchrow(f"SELECT * FROM {schema}.session LIMIT 1")
+        assert list(restored.keys()) == list(original_sessions[0].keys())
         assert (
             await conn.fetch(
                 f"SELECT event_id,session_id,kind,payload,received_at FROM {schema}.session_event ORDER BY event_id"
