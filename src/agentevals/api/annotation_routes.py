@@ -9,13 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from google.protobuf import json_format
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 
 from ..genai.extract import extract_conversation
 from ..loader.auto import load_traces_from_obj
@@ -24,18 +24,12 @@ from ..storage.repos import AnnotationConflict, AnnotationRepository, Annotation
 from ..streaming.manager import LiveManager
 from .dependencies import require_trace_manager
 from .models import CamelModel, CreateEvalSetData, StandardResponse
-from .queue_items import AnnotateRequest, CreateQueueRequest, ItemRefused, Refusal, add_session
+from .queue_items import AddItemRequest, AnnotateRequest, CreateQueueRequest, ItemRefused, Refusal, add_session
 from .streaming_routes import eval_set_data
 from .v1alpha1 import views_pb2
 from .views import turn_view
 
 annotation_router = APIRouter(prefix="/annotation-queues", tags=["annotations"])
-
-
-class AddItemRequest(CamelModel):
-    session_id: str
-    # The session the client saw. Session ids are reused after eviction, trace ids are not.
-    primary_trace_id: str | None = None
 
 
 class ItemEvalSetRequest(CamelModel):
@@ -79,6 +73,33 @@ async def list_queues(repo: AnnotationRepository = Depends(_repo)):
     return StandardResponse(data=await repo.list_queues())
 
 
+class QueueChangesRequest(CamelModel):
+    sessions: dict[str, Annotated[str, Field(pattern=r"^[^\x00]+$")]] = Field(
+        min_length=1, max_length=100, description="Live session ID to primary trace ID."
+    )
+
+
+@annotation_router.post("/changes", response_model=StandardResponse[dict[str, list[UUID]]])
+async def queue_changes(
+    payload: QueueChangesRequest,
+    repo: AnnotationRepository = Depends(_repo),
+    manager: LiveManager = Depends(require_trace_manager),
+):
+    """For each checked primary trace, list the queues whose saved copy differs from Live."""
+    saved: dict[str, list[tuple[UUID, bytes]]] = {}
+    for trace, queue, digest in await repo.queue_captures(set(payload.sessions.values())):
+        saved.setdefault(trace, []).append((queue, digest))
+    changed = {}
+    for name, trace in payload.sessions.items():
+        session = manager.sessions.get(name)
+        if session is None or trace not in saved or trace not in session.trace_ids:
+            continue
+        current = await manager.capture_fingerprint(session)
+        if current and current[0] == trace:
+            changed[trace] = [queue for queue, digest in saved[trace] if digest != current[1]]
+    return StandardResponse(data=changed)
+
+
 @annotation_router.delete("/{queue_id}", status_code=204)
 async def delete_queue(queue_id: UUID, repo: AnnotationRepository = Depends(_repo)):
     if not await repo.delete_queue(queue_id):
@@ -95,7 +116,7 @@ async def add_item(
 ):
     """Copy a complete live session into the queue. Adding the same copy again returns the item with 200."""
     try:
-        item, created = await add_session(repo, manager, queue_id, payload.session_id, payload.primary_trace_id)
+        item, created = await add_session(repo, manager, queue_id, payload)
     except AnnotationStorageFull as exc:
         raise HTTPException(status_code=507, detail=str(exc)) from exc
     except ItemRefused as exc:

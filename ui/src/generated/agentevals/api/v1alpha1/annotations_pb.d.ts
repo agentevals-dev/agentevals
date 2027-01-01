@@ -238,7 +238,7 @@ export declare type AddQueueItemRequest = Message<"agentevals.api.v1alpha1.AddQu
   sessionId: string;
 
   /**
-   * The session the caller saw. When set and the session now has another primary trace, the call
+   * Required. If the primary trace differs from the one the caller saw, the call
    * fails with FAILED_PRECONDITION and reason SESSION_CHANGED.
    *
    * @generated from field: string primary_trace_id = 3;

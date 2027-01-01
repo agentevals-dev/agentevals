@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import { useEvaluationPreparation } from '../../context/useEvaluationPreparation';
 import { useTraceContext } from '../../context/TraceContext';
+import { useQueueChanges } from './useQueueChanges';
 import { SessionCard } from './SessionCard';
 import { config } from '../../config';
 import { addQueueItem, createAnnotationQueue, getConfig } from '../../api/client';
@@ -51,10 +52,7 @@ export function LiveStreamingView() {
     }
   };
 
-  const getQueueNamesForSession = (session: Session): string[] => {
-    const traceId = primaryTraceId(session);
-    return traceId ? state.annotationQueues.filter(q => q.primaryTraceIds.includes(traceId)).map(q => q.name) : [];
-  };
+  const queueBadges = useQueueChanges(activeSessions, state.annotationQueues);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -573,7 +571,7 @@ export function LiveStreamingView() {
                     annotationQueues={state.annotationQueues}
                     onAddToQueue={(queueId) => handleAddToQueue(session, queueId)}
                     onCreateAndAddToQueue={(name) => handleCreateAndAddToQueue(session, name)}
-                    queueNames={getQueueNamesForSession(session)}
+                    queueBadges={queueBadges(session)}
                   />
                 ))}
               </div>
@@ -610,7 +608,7 @@ export function LiveStreamingView() {
                     annotationQueues={state.annotationQueues}
                     onAddToQueue={(queueId) => handleAddToQueue(session, queueId)}
                     onCreateAndAddToQueue={(name) => handleCreateAndAddToQueue(session, name)}
-                    queueNames={getQueueNamesForSession(session)}
+                    queueBadges={queueBadges(session)}
                   />
                 ))}
               </div>

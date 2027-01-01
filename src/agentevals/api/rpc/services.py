@@ -37,7 +37,7 @@ from ..evaluation import (
     Progress,
     stream_evaluation,
 )
-from ..queue_items import AnnotateRequest, CreateQueueRequest, ItemRefused, Refusal, add_session
+from ..queue_items import AddItemRequest, AnnotateRequest, CreateQueueRequest, ItemRefused, Refusal, add_session
 from ..v1alpha1 import (
     annotations_pb2,
     annotations_pb2_grpc,
@@ -417,10 +417,9 @@ class AnnotationServicer(annotations_pb2_grpc.AnnotationServiceServicer):
     @rpc()
     async def AddQueueItem(self, request, context):  # noqa: N802
         queue_id = _uuid(request.queue_id, "queue_id")
+        payload = AddItemRequest(session_id=request.session_id, primary_trace_id=request.primary_trace_id)
         try:
-            item, created = await add_session(
-                self._repo(), self._context.manager, queue_id, request.session_id, request.primary_trace_id or None
-            )
+            item, created = await add_session(self._repo(), self._context.manager, queue_id, payload)
         except AnnotationStorageFull as exc:
             raise _storage_full(exc) from exc
         except ItemRefused as exc:

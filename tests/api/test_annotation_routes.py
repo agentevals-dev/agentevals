@@ -53,8 +53,16 @@ def queue(client):
     return f"{BASE}/{response.json()['data']['queueId']}"
 
 
-def _add(client, queue, session_id="s"):
-    return client.post(f"{queue}/items", json={"sessionId": session_id})
+def _add(client, queue, session_id="s", trace="t1"):
+    return client.post(f"{queue}/items", json={"sessionId": session_id, "primaryTraceId": tid(trace)})
+
+
+@pytest.mark.parametrize("fields", [{}, {"primaryTraceId": None}, {"primaryTraceId": ""}, {"primaryTraceId": " "}])
+def test_queue_requires_primary_trace_id(client, mgr, queue, fields):
+    _ingest(mgr, "s", "t1")
+    response = client.post(f"{queue}/items", json={"sessionId": "s", **fields})
+    assert response.status_code == 422
+    assert client.get(f"{queue}/items").json()["data"] == []
 
 
 def test_queue_outlives_its_live_session(client, mgr, queue):
@@ -125,7 +133,7 @@ def test_a_reused_session_id_is_refused(client, mgr, queue):
     _add(client, queue)
     mgr.store.remove_session("s")
     _ingest(mgr, "s", "t2")
-    assert _add(client, queue).status_code == 409
+    assert _add(client, queue, trace="t2").status_code == 409
 
 
 def test_a_session_the_page_no_longer_shows_is_refused(client, mgr, queue):
@@ -136,6 +144,43 @@ def test_a_session_the_page_no_longer_shows_is_refused(client, mgr, queue):
     assert stale.status_code == 409
     fresh = client.post(f"{queue}/items", json={"sessionId": "s", "primaryTraceId": tid("t2")})
     assert fresh.status_code == 201
+
+
+@pytest.mark.parametrize("sessions", [{}, {"s": ""}, {"s": "a\x00b"}, {str(i): "t" for i in range(101)}])
+def test_invalid_queue_comparisons_are_rejected(client, sessions):
+    assert client.post(f"{BASE}/changes", json={"sessions": sessions}).status_code == 422
+
+
+def test_queue_changes_compare_each_saved_copy(client, mgr, queue, monkeypatch):
+    _ingest(mgr, "s", "t1")
+    first = queue.rsplit("/", 1)[1]
+    _add(client, queue).raise_for_status()
+
+    def changes():
+        response = client.post(f"{BASE}/changes", json={"sessions": {"s": tid("t1")}})
+        response.raise_for_status()
+        return response.json()["data"][tid("t1")]
+
+    capture = Mock(wraps=mgr._capture)
+    monkeypatch.setattr(mgr, "_capture", capture)
+    assert changes() == []
+    capture.assert_not_called()
+    _ingest(mgr, "s", "t2", start=3000, end=4000)
+    second = client.post(BASE, json={"name": "qa"}).json()["data"]["queueId"]
+    _add(client, f"{BASE}/{second}").raise_for_status()
+    assert changes() == [first]
+    log = log_request([log_record(trace="t1", span_id="c1", body="late")], named("s"))
+    asyncio.run(mgr.ingest_logs(decode_json_document(log, strict=True)))
+    capture.reset_mock()
+    assert set(changes()) == {first, second}
+    assert set(changes()) == {first, second}
+    capture.assert_called_once()
+    mgr.store.remove_session("s")
+    _ingest(mgr, "s", "t1")
+    assert changes() == [second]
+    mgr.store.remove_session("s")
+    _ingest(mgr, "s", "other")
+    assert client.post(f"{BASE}/changes", json={"sessions": {"s": tid("t1")}}).json()["data"] == {}
 
 
 def test_a_session_that_grew_is_refused(client, mgr, queue):
@@ -163,9 +208,9 @@ def test_running_missing_and_large_sessions_are_refused(client, mgr, queue, monk
     assert _add(client, queue, "live").status_code == 409
     assert _add(client, queue, "nope").status_code == 404
     _ingest(mgr, "s", "t2")
-    assert _add(client, f"{BASE}/{uuid4()}").status_code == 404
+    assert _add(client, f"{BASE}/{uuid4()}", trace="t2").status_code == 404
     monkeypatch.setattr(queue_items, "MAX_DOCUMENT_BYTES", 10)
-    assert _add(client, queue).status_code == 413
+    assert _add(client, queue, trace="t2").status_code == 413
 
 
 def test_a_session_without_a_trace_is_refused(client, mgr, queue):
@@ -189,7 +234,16 @@ def test_bad_annotations_are_rejected(client, mgr, queue, body):
     _ingest(mgr, "s", "t1")
     item = _add(client, queue).json()["data"]
     url, headers = f"{queue}/items/{item['itemId']}/annotation", {"Content-Type": "application/json"}
-    assert client.put(url, content=json.dumps(body), headers=headers).status_code == 422
+    response = client.put(url, content=json.dumps(body), headers=headers)
+    assert response.status_code == 422
+    [error] = response.json()["detail"]
+    field = "comment" if "comment" in body else "label"
+    assert error["loc"] == ["body", field]
+    assert error["msg"]
+    if error["type"] == "string_unicode":
+        assert "input" not in error
+    else:
+        assert error["input"] == body[field]
 
 
 def test_bad_storage_settings_disable_queues(monkeypatch):
@@ -199,10 +253,17 @@ def test_bad_storage_settings_disable_queues(monkeypatch):
         assert client.get(BASE).status_code == 503
 
 
-@pytest.mark.parametrize("name", ["  ", "\ud83d", "a\x00b"])
+@pytest.mark.parametrize("name", ["  ", "\ud83d", "a\x00b", float("nan"), float("inf"), float("-inf")])
 def test_bad_queue_names_are_rejected(client, name):
     content = json.dumps({"name": name})
-    assert client.post(BASE, content=content, headers={"Content-Type": "application/json"}).status_code == 422
+    response = client.post(BASE, content=content, headers={"Content-Type": "application/json"})
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    [error] = detail
+    assert error["loc"] == ["body", "name"]
+    assert error["msg"]
+    # Python accepts non-finite numbers by default, but a browser's JSON parser rejects them.
+    json.dumps(detail, allow_nan=False)
 
 
 def test_deletes_and_unknown_ids(client, mgr, queue):
@@ -290,7 +351,7 @@ def test_a_run_keeps_the_annotations_of_its_sessions(mgr, monkeypatch):
     path = f"{queue}/items/{_add(client, queue).json()['data']['itemId']}"
     client.put(f"{path}/annotation", json={"label": "doesnt_look_correct", "comment": "wrong tool"}).raise_for_status()
     _ingest(mgr, "unscored", "t2")
-    other = f"{queue}/items/{_add(client, queue, 'unscored').json()['data']['itemId']}"
+    other = f"{queue}/items/{_add(client, queue, 'unscored', 't2').json()['data']['itemId']}"
     client.put(f"{other}/annotation", json={"label": "looks_correct"}).raise_for_status()
 
     def evaluate(**form):
@@ -370,7 +431,7 @@ def test_golden_session_is_returned_for_charts_but_excluded_from_run_scores_and_
         _ingest(mgr, name, trace)
         if multi_trace and name == "golden":
             _ingest(mgr, name, "t3", start=3000, end=4000)
-        ids.append(_add(client, queue, name).json()["data"]["itemId"])
+        ids.append(_add(client, queue, name, trace).json()["data"]["itemId"])
         path = f"{queue}/items/{ids[-1]}"
         client.put(f"{path}/annotation", json={"label": "looks_correct"}).raise_for_status()
         files.append(("trace_files", (f"{name}.json", client.get(f"{path}/trace").content, "application/json")))
@@ -466,7 +527,10 @@ def test_annotation_failures_warn_without_failing_scores(client, mgr, queue, mon
 def test_memory_mode_returns_the_labels_read_at_the_start(client, mgr, queue):
     _ingest(mgr, "s", "t1")
     _ingest(mgr, "other", "t2")
-    items = {name: _add(client, queue, name).json()["data"]["itemId"] for name in ("s", "other")}
+    items = {
+        name: _add(client, queue, name, trace).json()["data"]["itemId"]
+        for name, trace in (("s", "t1"), ("other", "t2"))
+    }
     for name, item_id in items.items():
         client.put(f"{queue}/items/{item_id}/annotation", json={"label": "looks_correct", "comment": name})
     traces = [
@@ -542,7 +606,7 @@ async def test_unreadable_queue_labels_do_not_stop_the_evaluation():
 def test_item_pages_continue_after_the_last_item(client, mgr, queue):
     for name, trace in (("a", "t1"), ("b", "t2")):
         _ingest(mgr, name, trace)
-        _add(client, queue, name)
+        _add(client, queue, name, trace)
     [first] = client.get(f"{queue}/items?limit=1").json()["data"]
     after = {"after_created_at": first["createdAt"], "after_item_id": first["itemId"]}
     [second] = client.get(f"{queue}/items", params={"limit": 1, **after}).json()["data"]

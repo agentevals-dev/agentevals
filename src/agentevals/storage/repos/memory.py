@@ -208,6 +208,15 @@ class MemoryAnnotationRepository:
                 for i, q in self._queues.items()
             ]
 
+    async def queue_captures(self, trace_ids: set[str]) -> list[tuple[str, UUID, bytes]]:
+        async with self._lock:
+            return [
+                (item.primary_trace_id, item.queue_id, key)
+                for items in self._items.values()
+                for item, key in items.values()
+                if item.primary_trace_id in trace_ids
+            ]
+
     async def delete_queue(self, queue_id: UUID) -> bool:
         async with self._lock:
             for entry in self._items.pop(queue_id, {}).values():

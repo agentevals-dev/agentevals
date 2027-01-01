@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -218,9 +218,14 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError) -> Response:
-        # The default body echoes the input as UTF-8, which fails on a lone surrogate.
-        body = json.dumps({"detail": jsonable_encoder(exc.errors())})
-        return Response(body, status_code=422, media_type="application/json")
+        try:
+            return await request_validation_exception_handler(request, exc)
+        except ValueError:
+            # Echoing a lone surrogate or a non-finite number can break the 422 response.
+            detail = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+            return Response(
+                json.dumps({"detail": detail}, allow_nan=False), status_code=422, media_type="application/json"
+            )
 
     app.include_router(router, prefix="/api")
     app.include_router(debug_router, prefix="/api/debug")

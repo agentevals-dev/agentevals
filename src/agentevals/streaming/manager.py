@@ -20,7 +20,7 @@ import logging
 import os
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -38,6 +38,7 @@ from ..otel.decode import DecodeResult
 from ..otel.encode import encode_traces
 from ..otel.model import LogRecord, Span, Trace, build_traces
 from ..otel.store import IngestResult, Limits, LiveSession, TelemetryStore, TraceSnapshot
+from ..storage.captures import session_digest
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,7 @@ class SessionCapture:
     summary: str
     primary_trace_id: str
     document: bytes
+    digest: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +210,8 @@ class LiveManager:
         self.store = TelemetryStore(GenAIRoutingPolicy(emitter_instance_id), limits)
         self.watchers: list[Watcher] = []
         self._views: dict[str, WatchEvent] = {}
+        self._digests: dict[str, tuple[str, bytes]] = {}
+        self._digest_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._pending: dict[str, _Pending] = {}
         self._running: dict[str, asyncio.Task] = {}
         self._durations: dict[str, float] = {}
@@ -302,7 +306,30 @@ class LiveManager:
     async def capture(self, session: LiveSession) -> SessionCapture:
         """The session's view and export, both from one snapshot."""
         facts = session_facts(session)
-        return await asyncio.to_thread(self._capture, facts, self.store.snapshot(session.session_id))
+        snapshots = self.store.snapshot(session.session_id)
+        capture = await asyncio.to_thread(self._capture, facts, snapshots)
+        # Do not cache an old export if the session changed or was evicted during capture.
+        if (
+            session.is_complete
+            and self.sessions.get(session.session_id) is session
+            and session.trace_ids == [s.trace_id for s in snapshots]
+            and all(self.store.traces[s.trace_id].version == s.version for s in snapshots)
+        ):
+            self._digests[session.session_id] = (capture.primary_trace_id, capture.digest)
+        return capture
+
+    async def capture_fingerprint(self, session: LiveSession) -> tuple[str, bytes] | None:
+        """Reuse the last export until ingestion changes it. Never export OTLP on the watcher's update path."""
+        key = session.session_id
+        if not session.is_complete or self.sessions.get(key) is not session:
+            return None
+        # Reviewers share one export. A session may reopen or be replaced while they wait.
+        async with self._digest_locks[key]:
+            if not session.is_complete or self.sessions.get(key) is not session:
+                return None
+            if key not in self._digests:
+                await self.capture(session)
+            return self._digests.get(key) if self.sessions.get(key) is session else None
 
     @staticmethod
     def _capture(facts: SessionFacts, snapshots: list[TraceSnapshot]) -> SessionCapture:
@@ -311,11 +338,10 @@ class LiveManager:
         conversation = extract_conversation(traces, facts.session_id)
         spans = {(s.trace_id, s.span_id): s for trace in traces for s in trace.spans.values()}
         view = session_view(facts, conversation, spans, include_turns=False)
-        return SessionCapture(
-            summary=json_format.MessageToJson(view.summary, indent=None),
-            primary_trace_id=conversation.trace_ids[0] if conversation.trace_ids else "",
-            document=json.dumps(_document(facts.session_id, traces, extra_logs)).encode(),
-        )
+        summary = json_format.MessageToJson(view.summary, indent=None)
+        primary = conversation.trace_ids[0] if conversation.trace_ids else ""
+        document = json.dumps(_document(facts.session_id, traces, extra_logs)).encode()
+        return SessionCapture(summary, primary, document, session_digest(facts.session_id, primary, summary, document))
 
     # ------------------------------------------------------------ ingest
 
@@ -358,6 +384,7 @@ class LiveManager:
                 self._forget(session_id)
                 self._publish_removed(session_id, event[2])
             elif kind == "dirty":
+                self._digests.pop(session_id, None)
                 pending = self._pending.get(session_id)
                 if pending is None:
                     self._pending[session_id] = _Pending(first=now, last=now)
@@ -368,6 +395,8 @@ class LiveManager:
 
     def _forget(self, session_id: str) -> None:
         self._views.pop(session_id, None)
+        self._digests.pop(session_id, None)
+        self._digest_locks.pop(session_id, None)
         self._pending.pop(session_id, None)
         self._durations.pop(session_id, None)
         task = self._running.pop(session_id, None)

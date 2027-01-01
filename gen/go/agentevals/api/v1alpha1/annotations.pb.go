@@ -558,7 +558,7 @@ type AddQueueItemRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	QueueId   string                 `protobuf:"bytes,1,opt,name=queue_id,json=queueId,proto3" json:"queue_id,omitempty"`
 	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// The session the caller saw. When set and the session now has another primary trace, the call
+	// Required. If the primary trace differs from the one the caller saw, the call
 	// fails with FAILED_PRECONDITION and reason SESSION_CHANGED.
 	PrimaryTraceId string `protobuf:"bytes,3,opt,name=primary_trace_id,json=primaryTraceId,proto3" json:"primary_trace_id,omitempty"`
 	unknownFields  protoimpl.UnknownFields

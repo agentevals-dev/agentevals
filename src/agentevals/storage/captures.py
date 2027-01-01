@@ -16,8 +16,12 @@ _GROUPS = {
 
 
 def capture_digest(item: AnnotationQueueItem, document: bytes) -> bytes:
+    return session_digest(item.session_id, item.primary_trace_id, item.summary, document)
+
+
+def session_digest(session_id: str, primary_trace_id: str, summary: str, document: bytes) -> bytes:
     digest = hashlib.sha256()
-    for value in (item.session_id, item.primary_trace_id, item.summary):
+    for value in (session_id, primary_trace_id, summary):
         digest.update(value.encode())
         digest.update(b"\x00")
     digest.update(document)

@@ -478,6 +478,14 @@ class PostgresAnnotationRepository:
         )
         return [AnnotationQueue(**dict(r)) for r in rows]
 
+    async def queue_captures(self, trace_ids: set[str]) -> list[tuple[str, UUID, bytes]]:
+        rows = await self._pool.fetch(
+            f"""SELECT s.trace_id, i.queue_id, s.capture_digest FROM {self._members}
+                WHERE s.trace_id = ANY($1::text[])""",
+            list(trace_ids),
+        )
+        return [(r["trace_id"], r["queue_id"], r["capture_digest"]) for r in rows]
+
     async def delete_queue(self, queue_id: UUID) -> bool:
         return await self._remove(queue_id, None)
 

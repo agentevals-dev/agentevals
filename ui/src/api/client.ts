@@ -373,6 +373,10 @@ export async function listAnnotationQueues(): Promise<AnnotationQueue[]> {
   return unwrap(await annotationRequest(''));
 }
 
+export async function queueChanges(sessions: Record<string, string>, signal: AbortSignal): Promise<Record<string, string[]>> {
+  return unwrap(await annotationRequest('/changes', 'POST', { sessions }, signal));
+}
+
 export async function createAnnotationQueue(name: string): Promise<AnnotationQueue> {
   return unwrap(await annotationRequest('', 'POST', { name }));
 }
@@ -382,7 +386,7 @@ export async function deleteAnnotationQueue(queueId: string): Promise<void> {
 }
 
 export async function addQueueItem(queueId: string, sessionId: string, primaryTraceId: string): Promise<void> {
-  await annotationRequest(`/${queueId}/items`, 'POST', { sessionId, primaryTraceId: primaryTraceId || undefined });
+  await annotationRequest(`/${queueId}/items`, 'POST', { sessionId, primaryTraceId });
 }
 
 const QUEUE_PAGE_SIZE = 100;

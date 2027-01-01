@@ -831,7 +831,9 @@ class TestAnnotations:
         queue = (await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="  review  "))).queue
         assert queue.name == "review"
 
-        add = annotations_pb2.AddQueueItemRequest(queue_id=queue.queue_id, session_id="weather")
+        add = annotations_pb2.AddQueueItemRequest(
+            queue_id=queue.queue_id, session_id="weather", primary_trace_id=TRACE_ID
+        )
         first = await stub.AddQueueItem(add)
         again = await stub.AddQueueItem(add)
         assert (first.created, again.created) == (True, False)
@@ -875,9 +877,11 @@ class TestAnnotations:
             for scope_spans in resource_spans["scopeSpans"]:
                 for span in scope_spans["spans"]:
                     span["traceId"] = "f" * 32
-        for name, doc in (("a", DOCUMENT), ("b", document)):
+        for name, doc, trace_id in (("a", DOCUMENT, TRACE_ID), ("b", document, "f" * 32)):
             await _load(context.manager, name, doc)
-            await stub.AddQueueItem(annotations_pb2.AddQueueItemRequest(queue_id=queue.queue_id, session_id=name))
+            await stub.AddQueueItem(
+                annotations_pb2.AddQueueItemRequest(queue_id=queue.queue_id, session_id=name, primary_trace_id=trace_id)
+            )
         request = annotations_pb2.ListQueueItemsRequest(queue_id=queue.queue_id, page=common_pb2.PageRequest(limit=1))
         first = await stub.ListQueueItems(request)
         request.page.page_token = first.page.next_page_token
@@ -888,7 +892,21 @@ class TestAnnotations:
     @pytest.mark.parametrize(
         ("request_message", "code", "reason"),
         [
-            (annotations_pb2.AddQueueItemRequest(session_id="nope"), grpc.StatusCode.NOT_FOUND, "SESSION_NOT_FOUND"),
+            (
+                annotations_pb2.AddQueueItemRequest(session_id="weather"),
+                grpc.StatusCode.INVALID_ARGUMENT,
+                "INVALID_REQUEST",
+            ),
+            (
+                annotations_pb2.AddQueueItemRequest(session_id="weather", primary_trace_id=" "),
+                grpc.StatusCode.INVALID_ARGUMENT,
+                "INVALID_REQUEST",
+            ),
+            (
+                annotations_pb2.AddQueueItemRequest(session_id="nope", primary_trace_id=TRACE_ID),
+                grpc.StatusCode.NOT_FOUND,
+                "SESSION_NOT_FOUND",
+            ),
             (
                 annotations_pb2.AddQueueItemRequest(session_id="weather", primary_trace_id="0" * 32),
                 grpc.StatusCode.FAILED_PRECONDITION,
@@ -917,7 +935,11 @@ class TestAnnotations:
         await _load(context.manager, "weather")
         stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
         with pytest.raises(grpc.aio.AioRpcError) as error:
-            await stub.AddQueueItem(annotations_pb2.AddQueueItemRequest(queue_id=str(uuid4()), session_id="weather"))
+            await stub.AddQueueItem(
+                annotations_pb2.AddQueueItemRequest(
+                    queue_id=str(uuid4()), session_id="weather", primary_trace_id=TRACE_ID
+                )
+            )
         assert _error_info(error.value).reason == "QUEUE_NOT_FOUND"
         with pytest.raises(grpc.aio.AioRpcError) as error:
             await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="  "))
@@ -934,7 +956,11 @@ class TestAnnotations:
         stub = annotations_pb2_grpc.AnnotationServiceStub(channel)
         queue = (await stub.CreateQueue(annotations_pb2.CreateQueueRequest(name="q"))).queue
         item = (
-            await stub.AddQueueItem(annotations_pb2.AddQueueItemRequest(queue_id=queue.queue_id, session_id="weather"))
+            await stub.AddQueueItem(
+                annotations_pb2.AddQueueItemRequest(
+                    queue_id=queue.queue_id, session_id="weather", primary_trace_id=TRACE_ID
+                )
+            )
         ).item
         base = dict(queue_id=queue.queue_id, item_id=item.item_id, label=annotations_pb2.ANNOTATION_LABEL_LOOKS_CORRECT)
         naive = base64.urlsafe_b64encode(json.dumps({"t": "2026-01-01T00:00:00", "id": str(uuid4())}).encode()).decode()

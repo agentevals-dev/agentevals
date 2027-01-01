@@ -21,10 +21,10 @@ interface SessionCardProps {
   annotationQueues?: AnnotationQueue[];
   onAddToQueue?: (queueId: string) => void;
   onCreateAndAddToQueue?: (name: string) => void;
-  queueNames?: string[];
+  queueBadges?: { queue: AnnotationQueue; status: string }[];
 }
 
-export function SessionCard({ session, isSelected, onSelect, onRemove, evaluationResult, annotationQueues, onAddToQueue, onCreateAndAddToQueue, queueNames }: SessionCardProps) {
+export function SessionCard({ session, isSelected, onSelect, onRemove, evaluationResult, annotationQueues, onAddToQueue, onCreateAndAddToQueue, queueBadges }: SessionCardProps) {
   const [expandedByUser, setExpandedByUser] = useState<boolean | null>(null);
   const [showQueuePicker, setShowQueuePicker] = useState(false);
   const [newQueueName, setNewQueueName] = useState('');
@@ -190,17 +190,19 @@ export function SessionCard({ session, isSelected, onSelect, onRemove, evaluatio
               </span>
             )}
 
-            {queueNames && queueNames.length > 0 && queueNames.map((name, i) => (
-              <span key={i} style={{
-                fontSize: '11px',
-                fontWeight: 600,
-                color: '#A855F7',
-                background: 'rgba(168, 85, 247, 0.12)',
-                border: '1px solid rgba(168, 85, 247, 0.3)',
-                padding: '3px 8px',
-                borderRadius: '6px',
-              }}>
-                📋 {name}
+            {queueBadges?.map(({ queue, status }) => (
+              <span key={queue.queueId}
+                title="This queue holds a saved copy. Changes in Live do not affect the copy or its annotations."
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  color: '#A855F7',
+                  background: 'rgba(168, 85, 247, 0.12)',
+                  border: '1px solid rgba(168, 85, 247, 0.3)',
+                  padding: '3px 8px',
+                  borderRadius: '6px',
+                }}>
+                📋 {queue.name}{status && ` · ${status}`}
               </span>
             ))}
           </div>
@@ -225,7 +227,7 @@ export function SessionCard({ session, isSelected, onSelect, onRemove, evaluatio
         </div>
 
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0 }}>
-          {complete && onAddToQueue && (
+          {complete && traceId && onAddToQueue && (
             <div style={{ position: 'relative' }} ref={queuePickerRef}>
               <button
                 onClick={(e) => {

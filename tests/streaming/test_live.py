@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -15,7 +17,7 @@ from agentevals.otel.decode import decode_json_document
 from agentevals.otel.model import build_traces
 from agentevals.streaming import manager as manager_module
 from agentevals.streaming.manager import LiveManager
-from otel.builders import agent, assistant, chat, named, request, span, user
+from otel.builders import agent, assistant, chat, log_record, log_request, named, request, span, user
 
 
 def _conversation(*spans: dict) -> tuple[Conversation, dict]:
@@ -103,3 +105,83 @@ class TestEventLoop:
         result = await mgr.ingest_spans(decode_json_document(request(spans, named("all")), strict=True))
         assert result.accepted == 200
         assert mgr.sessions["all"].span_count == 200
+
+
+async def test_concurrent_queue_checks_share_one_export(monkeypatch):
+    mgr = LiveManager(completion_grace_seconds=0, idle_timeout_seconds=0)
+    await mgr.ingest_spans(decode_json_document(request([chat()], named("s")), strict=True))
+    mgr.tick()
+    session = mgr.sessions["s"]
+    capture = AsyncMock(wraps=mgr.capture)
+    monkeypatch.setattr(mgr, "capture", capture)
+
+    results = await asyncio.gather(*(mgr.capture_fingerprint(session) for _ in range(8)))
+    capture.assert_awaited_once_with(session)
+    assert results[0] is not None and len(set(results)) == 1
+
+
+@pytest.mark.parametrize("change", ["reopened", "replaced"])
+async def test_waiting_queue_checks_revalidate_the_session(monkeypatch, change):
+    mgr = LiveManager(completion_grace_seconds=0, idle_timeout_seconds=0)
+    await mgr.ingest_spans(decode_json_document(request([chat()], named("s")), strict=True))
+    mgr.tick()
+    old = mgr.sessions["s"]
+    started = asyncio.Event()
+    release = asyncio.Event()
+    capture = mgr.capture
+
+    async def delayed(session):
+        result = await capture(session)
+        if session is old:
+            started.set()
+            await release.wait()
+        return result
+
+    export = AsyncMock(side_effect=delayed)
+    monkeypatch.setattr(mgr, "capture", export)
+    checks = asyncio.gather(mgr.capture_fingerprint(old), mgr.capture_fingerprint(old))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        if change == "replaced":
+            mgr.store.remove_session("s")
+        await mgr.ingest_spans(decode_json_document(request([chat(trace="new")], named("s")), strict=True))
+        if change == "replaced":
+            mgr.tick()
+            current = await asyncio.wait_for(mgr.capture_fingerprint(mgr.sessions["s"]), timeout=2)
+            assert current is not None
+        else:
+            assert mgr.sessions["s"] is old and not old.is_complete
+    finally:
+        release.set()
+    assert await checks == [None, None]
+    assert export.await_count == (2 if change == "replaced" else 1)
+
+
+async def test_late_log_during_export_does_not_cache_an_old_fingerprint(monkeypatch):
+    mgr = LiveManager(completion_grace_seconds=0, idle_timeout_seconds=0)
+    await mgr.ingest_spans(decode_json_document(request([chat()], named("s")), strict=True))
+    mgr.tick()
+    session = mgr.sessions["s"]
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    capture = mgr._capture
+
+    def delayed(facts, snapshots):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(timeout=5)
+        return capture(facts, snapshots)
+
+    monkeypatch.setattr(mgr, "_capture", delayed)
+    first = asyncio.create_task(mgr.capture_fingerprint(session))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        logs = log_request([log_record(trace="t1", span_id="c1", body="late")], named("s"))
+        await mgr.ingest_logs(decode_json_document(logs, strict=True))
+        assert session.is_complete
+    finally:
+        release.set()
+    assert await first is None
+    current = await mgr.capture_fingerprint(session)
+    assert current is not None
+    assert current[1] == (await mgr.capture(session)).digest

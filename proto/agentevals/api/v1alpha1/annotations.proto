@@ -88,7 +88,7 @@ message DeleteQueueResponse {}
 message AddQueueItemRequest {
   string queue_id = 1;
   string session_id = 2;
-  // The session the caller saw. When set and the session now has another primary trace, the call
+  // Required. If the primary trace differs from the one the caller saw, the call
   // fails with FAILED_PRECONDITION and reason SESSION_CHANGED.
   string primary_trace_id = 3;
 }

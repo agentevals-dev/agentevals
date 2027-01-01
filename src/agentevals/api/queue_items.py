@@ -25,6 +25,11 @@ class CreateQueueRequest(CamelModel):
         return AnnotationQueue(queue_id=uuid4(), name=self.name)
 
 
+class AddItemRequest(CamelModel):
+    session_id: str
+    primary_trace_id: str = Field(pattern=r"\S", description="Primary trace ID shown when the session was selected.")
+
+
 class AnnotateRequest(CamelModel):
     label: AnnotationLabel
     comment: str = Field(default="", max_length=10_000, pattern=_NO_NUL)
@@ -57,12 +62,11 @@ async def add_session(
     repo: AnnotationRepository,
     manager: LiveManager,
     queue_id: UUID,
-    session_id: str,
-    primary_trace_id: str | None,
+    payload: AddItemRequest,
 ) -> tuple[AnnotationQueueItem, bool]:
     """Copy a complete live session into the queue. Returns the item and whether it is new: adding the
     same copy again returns the existing item. Raises :class:`ItemRefused` and ``AnnotationStorageFull``."""
-    session = manager.sessions.get(session_id)
+    session = manager.sessions.get(payload.session_id)
     if session is None:
         raise ItemRefused(Refusal.SESSION_NOT_FOUND, "Session not found")
     if not session.is_complete:
@@ -70,7 +74,7 @@ async def add_session(
     capture = await manager.capture(session)
     if not capture.primary_trace_id:
         raise ItemRefused(Refusal.SESSION_HAS_NO_TRACE, "Session has no trace yet")
-    if primary_trace_id and primary_trace_id != capture.primary_trace_id:
+    if payload.primary_trace_id != capture.primary_trace_id:
         raise ItemRefused(
             Refusal.SESSION_CHANGED, "The session changed since the page loaded it. Reload and try again."
         )
@@ -82,7 +86,7 @@ async def add_session(
     item = AnnotationQueueItem(
         item_id=uuid4(),
         queue_id=queue_id,
-        session_id=session_id,
+        session_id=payload.session_id,
         primary_trace_id=capture.primary_trace_id,
         summary=capture.summary,
     )

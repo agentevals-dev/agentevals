@@ -90,6 +90,9 @@ class AnnotationRepository(Protocol):
     async def list_queues(self) -> list[AnnotationQueue]:
         """Oldest first, with the session and primary trace ids each queue holds, in item order."""
 
+    async def queue_captures(self, trace_ids: set[str]) -> list[tuple[str, UUID, bytes]]:
+        """Primary trace, queue and saved digest for matching memberships."""
+
     async def delete_queue(self, queue_id: UUID) -> bool: ...
     async def add_item(self, item: AnnotationQueueItem, document: bytes) -> AnnotationQueueItem | None:
         """Insert the item. Return the existing item for an identical capture. Raise CaptureConflict if the

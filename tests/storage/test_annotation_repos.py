@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 
 from agentevals.api import run_labels
+from agentevals.storage.captures import capture_digest
 from agentevals.storage.models import (
     Annotation,
     AnnotationQueue,
@@ -86,6 +87,10 @@ async def test_items_round_trip(repo):
     queue = await _queue(repo)
     item = await repo.add_item(_item(queue), _document())
 
+    assert await repo.queue_captures({item.primary_trace_id}) == [
+        (item.primary_trace_id, queue.queue_id, capture_digest(item, _document()))
+    ]
+    assert await repo.queue_captures({"other"}) == []
     assert await repo.list_items(queue.queue_id, limit=50) == [item]
     assert await repo.get_capture(queue.queue_id, item.item_id) == ("{}", _document())
     assert [(q.name, q.session_ids) for q in await repo.list_queues()] == [("q", ["s"])]
