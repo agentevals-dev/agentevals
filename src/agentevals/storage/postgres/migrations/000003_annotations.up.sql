@@ -7,7 +7,9 @@ ALTER TABLE {schema}.session
     ADD COLUMN summary JSON,
     ADD COLUMN otlp_envelope JSON,
     ADD CONSTRAINT session_capture_complete CHECK (
-        capture_digest IS NULL OR (summary IS NOT NULL AND otlp_envelope IS NOT NULL)
+        capture_digest IS NULL OR (
+            summary IS NOT NULL AND otlp_envelope IS NOT NULL AND document_digest IS NOT NULL
+        )
     );
 
 ALTER TABLE {schema}.session_event ADD COLUMN session_uuid UUID;

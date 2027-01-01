@@ -9,7 +9,6 @@ query or transaction.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 from datetime import datetime, timedelta
@@ -417,10 +416,6 @@ class PostgresResultRepository:
         await self._pool.execute(f"DELETE FROM {self._t} WHERE run_id = $1", run_id)
 
 
-def _document_digest(envelope: str, events: list[asyncpg.Record]) -> bytes:
-    return hashlib.sha256(join_document(envelope, events)).digest()
-
-
 _ITEM_COLUMNS = """
     i.item_id, i.queue_id, s.session_id, s.trace_id AS primary_trace_id, s.summary,
     i.label, i.comment, i.annotated_at, i.created_at
@@ -655,29 +650,17 @@ class PostgresAnnotationRepository:
         raise AnnotationConflict(_row_to_item(current))
 
     async def snapshot_annotations(self, queue_id: UUID, item_ids: set[UUID]) -> list[tuple[RunAnnotation, bytes]]:
-        # For captures without a saved digest, read events and labels from the same snapshot.
-        async with self._pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-            rows = await conn.fetch(
-                f"""
-                SELECT s.session_uuid, s.document_digest, s.trace_id, s.session_id, i.label, i.comment, i.annotated_at
-                  FROM {self._members}
-                 WHERE i.queue_id = $1 AND i.label IS NOT NULL AND i.item_id = ANY($2::uuid[])
-                 ORDER BY i.created_at, i.item_id
-                """,
-                queue_id,
-                list(item_ids),
-            )
-            labels = []
-            for row in rows:
-                digest = row["document_digest"]
-                if digest is None:
-                    envelope = await conn.fetchval(
-                        f"SELECT otlp_envelope FROM {self._sessions} WHERE session_uuid=$1", row["session_uuid"]
-                    )
-                    events = await self._session_events(conn, row["session_uuid"])
-                    digest = await asyncio.to_thread(_document_digest, envelope, events)
-                labels.append((RunAnnotation(**dict(row)), digest))
-            return labels
+        rows = await self._pool.fetch(
+            f"""
+            SELECT s.document_digest, s.trace_id, s.session_id, i.label, i.comment, i.annotated_at
+              FROM {self._members}
+             WHERE i.queue_id = $1 AND i.label IS NOT NULL AND i.item_id = ANY($2::uuid[])
+             ORDER BY i.created_at, i.item_id
+            """,
+            queue_id,
+            list(item_ids),
+        )
+        return [(RunAnnotation(**dict(row)), row["document_digest"]) for row in rows]
 
     async def add_run_annotations(self, run_id: UUID, annotations: list[RunAnnotation]) -> int:
         status = await self._pool.execute(

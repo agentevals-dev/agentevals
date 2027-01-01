@@ -219,7 +219,7 @@ async def test_a_run_keeps_the_annotations_read_from_its_queue(repo):
     queue = await _queue(repo)
     items = {}
     for session_id, trace_id in (("kept", "t1"), ("other", "t9"), ("unlabelled", "t3")):
-        items[session_id] = await repo.add_item(_item(queue, session_id, trace_id), _document())
+        items[session_id] = await repo.add_item(_item(queue, session_id, trace_id), _document(session_id))
     for session_id in ("kept", "other"):
         await repo.annotate(
             queue.queue_id,
@@ -229,7 +229,7 @@ async def test_a_run_keeps_the_annotations_read_from_its_queue(repo):
         )
     ids = {item.item_id for item in items.values()}
     labels = await repo.snapshot_annotations(queue.queue_id, ids)
-    assert [digest for _, digest in labels] == [hashlib.sha256(_document()).digest()] * 2
+    assert [digest for _, digest in labels] == [hashlib.sha256(_document(name)).digest() for name in ("kept", "other")]
     read = [label for label, _ in labels]
     assert [(a.trace_id, a.session_id) for a in read] == [("t1", "kept"), ("t9", "other")]
     assert (await repo.list_queues())[0].primary_trace_ids == ["t1", "t9", "t3"]
@@ -380,7 +380,7 @@ async def test_queue_list_keeps_empty_queues_and_pairs_tied_items(postgres):
     ]
 
 
-async def test_snapshot_matches_export_with_and_without_saved_digest(postgres, monkeypatch):
+async def test_snapshot_uses_the_saved_export_digest(postgres, monkeypatch):
     queue = await _queue(postgres)
     compact = json.dumps(json.loads(_document()), separators=(",", ":")).encode()
     item = await postgres.add_item(_item(queue), compact)
@@ -392,13 +392,15 @@ async def test_snapshot_matches_export_with_and_without_saved_digest(postgres, m
         labels = await postgres.snapshot_annotations(queue.queue_id, {item.item_id})
     assert labels[0][1] == hashlib.sha256(exported).digest()
 
-    await postgres._pool.execute(f"UPDATE {SCHEMA}.session SET document_digest = NULL")
-    new = await postgres.add_item(_item(queue, "second"), _document("second"))
-    await postgres.annotate(queue.queue_id, new.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
-    mixed = await postgres.snapshot_annotations(queue.queue_id, {item.item_id, new.item_id})
-    assert mixed[:1] == labels
-    assert mixed[1][1] == hashlib.sha256(_document("second")).digest()
-    assert await postgres.get_capture(queue.queue_id, item.item_id) == ("{}", exported)
+
+async def test_retained_session_requires_a_document_digest(postgres):
+    import asyncpg
+
+    queue = await _queue(postgres)
+    await postgres.add_item(_item(queue), _document())
+    with pytest.raises(asyncpg.CheckViolationError) as exc:
+        await postgres._pool.execute(f"UPDATE {SCHEMA}.session SET document_digest = NULL")
+    assert exc.value.constraint_name == "session_capture_complete"
 
 
 async def test_downgrade_refuses_new_queue_without_marking_schema_dirty(postgres):
