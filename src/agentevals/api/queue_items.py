@@ -99,4 +99,6 @@ async def add_session(
         ) from exc
     if stored is None:
         raise ItemRefused(Refusal.QUEUE_NOT_FOUND, f"queue {queue_id} not found")
-    return stored, stored.item_id == item.item_id
+    # An identical capture returns the existing item with its original ID.
+    created = stored.item_id == item.item_id
+    return stored, created

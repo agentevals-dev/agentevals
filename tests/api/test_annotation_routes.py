@@ -283,6 +283,15 @@ def test_full_memory_answers_507(client, mgr):
     assert _add(client, queue).status_code == 507
 
 
+def test_unexpected_storage_failure_returns_500(client, mgr, queue, monkeypatch):
+    _ingest(mgr, "s", "t1")
+    add_item = AsyncMock(side_effect=ConnectionError("storage unavailable"))
+    monkeypatch.setattr(client.app.state.annotations, "add_item", add_item)
+    response = _add(TestClient(client.app, raise_server_exceptions=False), queue)
+    add_item.assert_awaited_once()
+    assert response.status_code == 500
+
+
 def test_adding_needs_live_mode():
     client = TestClient(create_app())
     assert _add(client, f"{BASE}/{uuid4()}").status_code == 503
