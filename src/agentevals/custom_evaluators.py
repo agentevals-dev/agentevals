@@ -382,7 +382,10 @@ async def evaluate_custom_evaluator(
                 details={"reason": NO_CONTENT_REASON},
             )
 
-        actual_invocations = to_adk_invocations(actual.turns)
+        actual_invocations = to_adk_invocations(
+            actual.turns,
+            for_judge=evaluator_def.name.startswith("rubric_based_") or evaluator_def.name == "hallucinations_v1",
+        )
         model_calls = [model_call_events(t) for t in actual.turns]
         golden = expected_invocations(expected)
         alignment: dict[str, int] = {}
