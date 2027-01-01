@@ -19,6 +19,9 @@ ALTER TABLE {schema}.session_event DROP COLUMN session_id;
 
 ALTER TABLE {schema}.session DROP CONSTRAINT session_pkey, ADD PRIMARY KEY (id);
 CREATE UNIQUE INDEX session_live_name ON {schema}.session(session_id) WHERE capture_digest IS NULL;
+-- Queue membership checks search both live and retained sessions by name or trace.
+CREATE INDEX session_name_idx ON {schema}.session(session_id);
+CREATE INDEX session_trace_id_idx ON {schema}.session(trace_id);
 ALTER TABLE {schema}.session_event ADD FOREIGN KEY (session_ref)
     REFERENCES {schema}.session(id) ON DELETE CASCADE;
 CREATE INDEX session_event_ref_idx ON {schema}.session_event(session_ref, event_id);
@@ -42,6 +45,7 @@ CREATE TABLE IF NOT EXISTS {schema}.annotation_queue_item (
 );
 
 CREATE INDEX annotation_queue_item_ref_idx ON {schema}.annotation_queue_item(session_ref);
+CREATE INDEX annotation_queue_item_page_idx ON {schema}.annotation_queue_item(queue_id, created_at, item_id);
 
 -- The annotations a run was scored with. A copy, so the run keeps them when its queue changes or is deleted.
 

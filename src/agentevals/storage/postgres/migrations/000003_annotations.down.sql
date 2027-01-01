@@ -14,6 +14,7 @@ END $$;
 DROP TABLE IF EXISTS {schema}.run_annotation;
 DROP TABLE IF EXISTS {schema}.annotation_queue_item;
 DROP TABLE IF EXISTS {schema}.annotation_queue;
+DROP INDEX IF EXISTS {schema}.session_trace_id_idx, {schema}.session_name_idx;
 
 ALTER TABLE {schema}.session_event ADD COLUMN session_id TEXT;
 UPDATE {schema}.session_event e SET session_id = s.session_id

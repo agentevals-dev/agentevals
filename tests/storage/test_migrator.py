@@ -211,8 +211,17 @@ async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
         original_sessions = await conn.fetch(f"SELECT * FROM {schema}.session ORDER BY session_id")
         original_runs = await conn.fetch(f"SELECT * FROM {schema}.run")
         original_results = await conn.fetch(f"SELECT * FROM {schema}.result")
+        index_sql = "SELECT indexdef FROM pg_indexes WHERE schemaname = $1 ORDER BY indexname"
+        original_indexes = await conn.fetch(index_sql, schema)
         assert await migrator.up() == [3]
         assert await migrator.up() == []
+        indexes = {row["indexdef"] for row in await conn.fetch(index_sql, schema)}
+        assert {
+            f"CREATE INDEX session_name_idx ON {schema}.session USING btree (session_id)",
+            f"CREATE INDEX session_trace_id_idx ON {schema}.session USING btree (trace_id)",
+            f"CREATE INDEX annotation_queue_item_page_idx ON {schema}.annotation_queue_item "
+            "USING btree (queue_id, created_at, item_id)",
+        } <= indexes
         rows = await conn.fetch(f"""SELECT e.event_id, s.session_id, e.kind, e.payload, e.received_at
             FROM {schema}.session s JOIN {schema}.session_event e ON e.session_ref=s.id ORDER BY e.event_id""")
         assert rows == original_events
@@ -226,6 +235,7 @@ async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
         await sessions.upsert(TraceSession(session_id="demo", trace_id="changed", eval_set_id=None))
         assert (await sessions.get("demo")).trace_id == "changed"
         await migrator.down(steps=1)
+        assert await conn.fetch(index_sql, schema) == original_indexes
         restored = await conn.fetchrow(f"SELECT * FROM {schema}.session LIMIT 1")
         assert list(restored.keys()) == list(original_sessions[0].keys())
         assert (
