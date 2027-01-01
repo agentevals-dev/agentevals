@@ -216,7 +216,7 @@ type AnnotationQueueItem struct {
 	ItemId    string `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
 	QueueId   string `protobuf:"bytes,2,opt,name=queue_id,json=queueId,proto3" json:"queue_id,omitempty"`
 	SessionId string `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// The trace id that the item's evaluation result carries.
+	// The earliest trace in the saved session. A merged result may have a different trace ID.
 	PrimaryTraceId string          `protobuf:"bytes,4,opt,name=primary_trace_id,json=primaryTraceId,proto3" json:"primary_trace_id,omitempty"`
 	Summary        *SessionSummary `protobuf:"bytes,5,opt,name=summary,proto3" json:"summary,omitempty"`
 	// Unset until someone annotates the item.

@@ -56,7 +56,7 @@ message AnnotationQueueItem {
   string item_id = 1;
   string queue_id = 2;
   string session_id = 3;
-  // The trace id that the item's evaluation result carries.
+  // The earliest trace in the saved session. A merged result may have a different trace ID.
   string primary_trace_id = 4;
   SessionSummary summary = 5;
   // Unset until someone annotates the item.

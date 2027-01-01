@@ -167,7 +167,7 @@ class AnnotationQueueItem(BaseModel):
     item_id: UUID
     queue_id: UUID
     session_id: str
-    # The session's earliest trace: the trace id its evaluation result carries.
+    # The earliest trace in this session. A merged evaluation result may have a different trace ID.
     primary_trace_id: str
     summary: str
     annotation: Annotation | None = None

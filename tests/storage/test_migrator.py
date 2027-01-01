@@ -217,17 +217,18 @@ async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
         assert await migrator.up() == []
         indexes = {row["indexdef"] for row in await conn.fetch(index_sql, schema)}
         assert {
-            f"CREATE INDEX session_name_idx ON {schema}.session USING btree (session_id)",
-            f"CREATE INDEX session_trace_id_idx ON {schema}.session USING btree (trace_id)",
+            f"CREATE INDEX session_capture_name_idx ON {schema}.session_capture USING btree (session_id)",
+            f"CREATE INDEX session_capture_trace_id_idx ON {schema}.session_capture USING btree (trace_id)",
             f"CREATE INDEX annotation_queue_item_page_idx ON {schema}.annotation_queue_item "
             "USING btree (queue_id, created_at, item_id)",
         } <= indexes
-        rows = await conn.fetch(f"""SELECT e.event_id, s.session_id, e.kind, e.payload, e.received_at
-            FROM {schema}.session s JOIN {schema}.session_event e USING (session_uuid) ORDER BY e.event_id""")
-        assert rows == original_events
-        assert await conn.fetchval(f"SELECT count(document_digest) FROM {schema}.session") == 0
-        columns = ", ".join(original_sessions[0].keys())
-        assert await conn.fetch(f"SELECT {columns} FROM {schema}.session ORDER BY session_id") == original_sessions
+        assert (
+            await conn.fetch(
+                f"SELECT event_id,session_id,kind,payload,received_at FROM {schema}.session_event ORDER BY event_id"
+            )
+            == original_events
+        )
+        assert await conn.fetch(f"SELECT * FROM {schema}.session ORDER BY session_id") == original_sessions
         assert await conn.fetch(f"SELECT * FROM {schema}.run") == original_runs
         assert await conn.fetch(f"SELECT * FROM {schema}.result") == original_results
         sessions = PostgresSessionRepository(conn, schema)

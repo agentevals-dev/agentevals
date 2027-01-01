@@ -103,7 +103,7 @@ export declare type AnnotationQueueItem = Message<"agentevals.api.v1alpha1.Annot
   sessionId: string;
 
   /**
-   * The trace id that the item's evaluation result carries.
+   * The earliest trace in the saved session. A merged result may have a different trace ID.
    *
    * @generated from field: string primary_trace_id = 4;
    */

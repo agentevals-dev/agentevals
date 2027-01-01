@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from ..captures import SessionCapture, capture_digest
+from ..captures import SessionCapture
 from ..models import Annotation, AnnotationQueue, AnnotationQueueItem, Result, Run, RunAnnotation, RunStatus
 from . import AnnotationConflict, AnnotationStorageFull, CaptureConflict, Repos
 
@@ -170,11 +170,16 @@ MAX_ANNOTATION_BYTES = 256 * 1024 * 1024
 @dataclass
 class _Retained:
     document_gzip: bytes
+    document_digest: bytes
     references: int = 0
 
+    @property
+    def size(self) -> int:
+        return len(self.document_gzip) + len(self.document_digest)
 
-def _document_digest(compressed: bytes) -> bytes:
-    return hashlib.sha256(gzip.decompress(compressed)).digest()
+
+def _retain(document: bytes) -> _Retained:
+    return _Retained(gzip.compress(document), hashlib.sha256(document).digest())
 
 
 class MemoryAnnotationRepository:
@@ -187,7 +192,7 @@ class MemoryAnnotationRepository:
         self._captures: dict[bytes, _Retained] = {}
         self._runs: dict[UUID, list[RunAnnotation]] = {}
         self._lock = asyncio.Lock()
-        # Bytes held by every stored item, kept up to date under the lock.
+        # Count each shared capture once, plus the summary and comment on each item.
         self._held = 0
 
     async def create_queue(self, queue: AnnotationQueue) -> AnnotationQueue:
@@ -198,15 +203,22 @@ class MemoryAnnotationRepository:
 
     async def list_queues(self) -> list[AnnotationQueue]:
         async with self._lock:
-            return [
-                q.model_copy(
-                    update={
-                        "session_ids": [item.session_id for item, _ in self._items[i].values()],
-                        "primary_trace_ids": [item.primary_trace_id for item, _ in self._items[i].values()],
-                    }
+            queues = []
+            for queue in sorted(self._queues.values(), key=lambda q: (q.created_at, q.queue_id)):
+                items = self._ordered_items(queue.queue_id)
+                queues.append(
+                    queue.model_copy(
+                        update={
+                            "session_ids": [item.session_id for item in items],
+                            "primary_trace_ids": [item.primary_trace_id for item in items],
+                        }
+                    )
                 )
-                for i, q in self._queues.items()
-            ]
+            return queues
+
+    def _ordered_items(self, queue_id: UUID) -> list[AnnotationQueueItem]:
+        items = (item for item, _ in self._items[queue_id].values())
+        return sorted(items, key=lambda item: (item.created_at, item.item_id))
 
     async def queue_captures(self, trace_ids: set[str]) -> list[tuple[str, UUID, bytes]]:
         async with self._lock:
@@ -228,13 +240,16 @@ class MemoryAnnotationRepository:
         self._held -= _size(item)
         capture.references -= 1
         if not capture.references:
-            self._held -= len(capture.document_gzip)
+            self._held -= capture.size
             del self._captures[key]
 
-    async def add_item(self, item: AnnotationQueueItem, document: bytes | SessionCapture) -> AnnotationQueueItem | None:
-        key = capture_digest(item, document)
-        data = document.document if isinstance(document, SessionCapture) else document
-        compressed = await asyncio.to_thread(gzip.compress, data)
+    async def add_item(self, item: AnnotationQueueItem, capture: SessionCapture) -> AnnotationQueueItem | None:
+        capture.validate_item(item)
+        key = capture.digest
+        async with self._lock:
+            retained = self._captures.get(key)
+        if retained is None:
+            retained = await asyncio.to_thread(_retain, capture.document)
         async with self._lock:
             items = self._items.get(item.queue_id)
             if items is None:
@@ -244,10 +259,10 @@ class MemoryAnnotationRepository:
                     if existing_key != key:
                         raise CaptureConflict
                     return existing
-            growth = _size(item) + (0 if key in self._captures else len(compressed))
+            growth = _size(item) + (0 if key in self._captures else retained.size)
             if self._held + growth > self._max_bytes:
                 raise AnnotationStorageFull("annotation memory is full, delete a queue or configure Postgres")
-            self._captures.setdefault(key, _Retained(compressed)).references += 1
+            self._captures.setdefault(key, retained).references += 1
             items[item.item_id] = (item, key)
             self._held += growth
             return item
@@ -256,10 +271,9 @@ class MemoryAnnotationRepository:
         self, queue_id: UUID, *, limit: int, after: tuple[datetime, UUID] | None = None
     ) -> list[AnnotationQueueItem] | None:
         async with self._lock:
-            items = self._items.get(queue_id)
-            if items is None:
+            if queue_id not in self._items:
                 return None
-            ordered = sorted((i for i, _ in items.values()), key=lambda i: (i.created_at, i.item_id))
+            ordered = self._ordered_items(queue_id)
             return [i for i in ordered if after is None or (i.created_at, i.item_id) > after][:limit]
 
     async def get_capture(self, queue_id: UUID, item_id: UUID) -> tuple[str, bytes] | None:
@@ -298,7 +312,7 @@ class MemoryAnnotationRepository:
     async def snapshot_annotations(self, queue_id: UUID, item_ids: set[UUID]) -> list[tuple[RunAnnotation, bytes]]:
         async with self._lock:
             selected = [
-                (item, self._captures[key].document_gzip)
+                (item, self._captures[key].document_digest)
                 for item, key in self._items.get(queue_id, {}).values()
                 if item.annotation and item.item_id in item_ids
             ]
@@ -307,9 +321,9 @@ class MemoryAnnotationRepository:
                 RunAnnotation(
                     **item.annotation.model_dump(), trace_id=item.primary_trace_id, session_id=item.session_id
                 ),
-                await asyncio.to_thread(_document_digest, compressed),
+                digest,
             )
-            for item, compressed in selected
+            for item, digest in sorted(selected, key=lambda pair: (pair[0].created_at, pair[0].item_id))
         ]
 
     async def add_run_annotations(self, run_id: UUID, annotations: list[RunAnnotation]) -> int:

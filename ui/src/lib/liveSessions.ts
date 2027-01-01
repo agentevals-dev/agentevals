@@ -31,7 +31,7 @@ export function startedAtIso(summary: SessionSummary): string | undefined {
   return summary.startedAt ? new Date(timestampMs(summary.startedAt)).toISOString() : undefined;
 }
 
-/** The session's earliest trace, the id evaluation results are keyed by. */
+/** The session's earliest trace. */
 export function primaryTraceId(session: Session): string {
   return session.summary?.traceIds[0] ?? '';
 }

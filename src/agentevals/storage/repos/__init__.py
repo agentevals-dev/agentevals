@@ -17,8 +17,7 @@ if False:  # for type checking only — avoids circular import at runtime
 class SessionRepository(Protocol):
     """Tracks streaming TraceSession metadata.
 
-    Only mutable lifecycle rows are visible here. The annotation repository
-    owns retained versions and their events, which may share a live name.
+    The annotation repository stores frozen captures separately from this metadata.
     """
 
     async def get(self, session_id: str) -> "TraceSession | None": ...
@@ -95,8 +94,8 @@ class AnnotationRepository(Protocol):
         """Primary trace, queue and saved digest for matching memberships."""
 
     async def delete_queue(self, queue_id: UUID) -> bool: ...
-    async def add_item(self, item: AnnotationQueueItem, document: bytes | SessionCapture) -> AnnotationQueueItem | None:
-        """Insert the item. Return the existing item for an identical capture. Raise CaptureConflict if the
+    async def add_item(self, item: AnnotationQueueItem, capture: SessionCapture) -> AnnotationQueueItem | None:
+        """Insert an unannotated item. Return the existing item for an identical capture. Raise CaptureConflict if the
         session id or primary trace id belongs to a different capture.
         ``None`` when the queue does not exist."""
 

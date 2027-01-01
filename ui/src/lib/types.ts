@@ -581,7 +581,7 @@ export interface AnnotationQueue {
   queueId: string;
   name: string;
   sessionIds: string[];
-  // Each item's earliest trace, in sessionIds order. Session ids can be reused, trace ids are not.
+  // Each item's earliest trace, in sessionIds order.
   primaryTraceIds: string[];
   createdAt: string;
 }

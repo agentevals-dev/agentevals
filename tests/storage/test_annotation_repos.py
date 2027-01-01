@@ -9,13 +9,13 @@ import json
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from agentevals.api import run_labels
 from agentevals.storage import captures
-from agentevals.storage.captures import SessionCapture, capture_digest
+from agentevals.storage.captures import SessionCapture, session_digest
 from agentevals.storage.models import (
     Annotation,
     AnnotationQueue,
@@ -84,30 +84,34 @@ def _document(name: str = "one") -> bytes:
     return json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [record]}]}]}).encode()
 
 
+async def _add(repo, item: AnnotationQueueItem, document: bytes):
+    capture = SessionCapture(item.session_id, item.primary_trace_id, item.summary, document)
+    return await repo.add_item(item, capture)
+
+
 async def test_items_round_trip(repo):
     queue = await _queue(repo)
-    item = await repo.add_item(_item(queue), _document())
+    item = await _add(repo, _item(queue), _document())
 
-    assert await repo.queue_captures({item.primary_trace_id}) == [
-        (item.primary_trace_id, queue.queue_id, capture_digest(item, _document()))
-    ]
+    expected = session_digest(item.session_id, item.primary_trace_id, item.summary, _document())
+    assert await repo.queue_captures({item.primary_trace_id}) == [(item.primary_trace_id, queue.queue_id, expected)]
     assert await repo.queue_captures({"other"}) == []
     assert await repo.list_items(queue.queue_id, limit=50) == [item]
     assert await repo.get_capture(queue.queue_id, item.item_id) == ("{}", _document())
     assert [(q.name, q.session_ids) for q in await repo.list_queues()] == [("q", ["s"])]
 
 
-async def test_live_capture_reuses_the_digest_and_matches_a_raw_retry(repo, monkeypatch):
+async def test_live_capture_reuses_the_digest_and_matches_a_retry(repo, monkeypatch):
     queue = await _queue(repo)
     item = _item(queue)
     document = _document("hello 界")
     capture = SessionCapture(item.session_id, item.primary_trace_id, item.summary, document)
-    expected = capture_digest(item, document)
+    expected = session_digest(item.session_id, item.primary_trace_id, item.summary, document)
     with monkeypatch.context() as patch:
         patch.delattr(captures, "session_digest")
         stored = await repo.add_item(item, capture)
     assert await repo.queue_captures({item.primary_trace_id}) == [(item.primary_trace_id, queue.queue_id, expected)]
-    assert await repo.add_item(_item(queue), document) == stored
+    assert await _add(repo, _item(queue), document) == stored
     assert await repo.get_capture(queue.queue_id, item.item_id) == (item.summary, document)
     await repo.annotate(queue.queue_id, item.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
     [(_, digest)] = await repo.snapshot_annotations(queue.queue_id, {item.item_id})
@@ -118,16 +122,16 @@ async def test_live_capture_reuses_the_digest_and_matches_a_raw_retry(repo, monk
 
 async def test_same_session_id_keeps_the_first_item(repo):
     queue = await _queue(repo)
-    first = await repo.add_item(_item(queue), _document())
+    first = await _add(repo, _item(queue), _document())
 
     with pytest.raises(CaptureConflict):
-        await repo.add_item(_item(queue), _document("two"))
+        await _add(repo, _item(queue), _document("two"))
     assert await repo.get_capture(queue.queue_id, first.item_id) == ("{}", _document())
 
 
 async def test_concurrent_adds_of_one_session_keep_one_item(repo):
     queue = await _queue(repo)
-    stored = await asyncio.gather(*(repo.add_item(_item(queue), _document()) for _ in range(4)))
+    stored = await asyncio.gather(*(_add(repo, _item(queue), _document()) for _ in range(4)))
 
     assert len({i.item_id for i in stored}) == 1
     assert await repo.list_items(queue.queue_id, limit=50) == [stored[0]]
@@ -136,7 +140,7 @@ async def test_concurrent_adds_of_one_session_keep_one_item(repo):
 async def test_items_are_paged_oldest_first(repo):
     queue = await _queue(repo)
     for name in ("a", "b", "c"):
-        await repo.add_item(_item(queue, name), _document())
+        await _add(repo, _item(queue, name), _document())
 
     first = await repo.list_items(queue.queue_id, limit=2)
     await repo.delete_item(queue.queue_id, first[0].item_id)
@@ -147,7 +151,7 @@ async def test_items_are_paged_oldest_first(repo):
 
 async def test_a_save_must_name_the_annotation_it_replaces(repo):
     queue = await _queue(repo)
-    item = await repo.add_item(_item(queue), _document())
+    item = await _add(repo, _item(queue), _document())
     first = Annotation(label="looks_correct", annotated_at=NOW)
     await repo.annotate(queue.queue_id, item.item_id, first, None)
     last = Annotation(label="doesnt_look_correct", comment="wrong city", annotated_at=LATER)
@@ -162,7 +166,7 @@ async def test_a_save_must_name_the_annotation_it_replaces(repo):
 
 async def test_delete_queue_deletes_its_items(repo):
     queue = await _queue(repo)
-    item = await repo.add_item(_item(queue), _document())
+    item = await _add(repo, _item(queue), _document())
 
     assert await repo.delete_queue(queue.queue_id)
     assert not await repo.delete_queue(queue.queue_id)
@@ -172,10 +176,10 @@ async def test_delete_queue_deletes_its_items(repo):
 
 async def test_unknown_queue_or_wrong_queue(repo):
     queue, other = await _queue(repo), await _queue(repo)
-    item = await repo.add_item(_item(queue), _document())
+    item = await _add(repo, _item(queue), _document())
     missing = AnnotationQueue(queue_id=uuid4(), name="gone")
 
-    assert await repo.add_item(_item(missing), _document()) is None
+    assert await _add(repo, _item(missing), _document()) is None
     assert await repo.list_items(other.queue_id, limit=50) == []
     assert await repo.get_capture(other.queue_id, item.item_id) is None
     annotation = Annotation(label="looks_correct", annotated_at=NOW)
@@ -185,17 +189,32 @@ async def test_unknown_queue_or_wrong_queue(repo):
 
 
 async def test_memory_refuses_items_over_its_budget():
-    repo = MemoryAnnotationRepository(max_bytes=len(gzip.compress(_document())) + 2)
+    repo = MemoryAnnotationRepository(max_bytes=len(gzip.compress(_document())) + hashlib.sha256().digest_size + 2)
     queue = await _queue(repo)
-    await repo.add_item(_item(queue), _document())
+    await _add(repo, _item(queue), _document())
     with pytest.raises(AnnotationStorageFull):
-        await repo.add_item(_item(queue, "s2"), _document("two"))
+        await _add(repo, _item(queue, "s2"), _document("two"))
+
+
+async def test_memory_charges_the_digest_once_per_shared_capture(monkeypatch):
+    document = _document()
+    size = len(gzip.compress(document)) + hashlib.sha256().digest_size
+    repo = MemoryAnnotationRepository(max_bytes=size + 2 * len(b"{}"))
+    first, second, third = [await _queue(repo) for _ in range(3)]
+    saved = await _add(repo, _item(first), document)
+    monkeypatch.delattr(gzip, "compress")
+    assert await _add(repo, _item(first), document) == saved
+    await _add(repo, _item(second), document)
+    with pytest.raises(AnnotationStorageFull):
+        await _add(repo, _item(third), document)
+    await repo.delete_queue(first.queue_id)
+    await _add(repo, _item(third), document)
 
 
 async def test_memory_counts_comments_in_its_budget():
-    repo = MemoryAnnotationRepository(max_bytes=len(gzip.compress(_document())) + 10)
+    repo = MemoryAnnotationRepository(max_bytes=len(gzip.compress(_document())) + hashlib.sha256().digest_size + 10)
     queue = await _queue(repo)
-    item = await repo.add_item(_item(queue), _document())
+    item = await _add(repo, _item(queue), _document())
     short = Annotation(label="looks_correct", comment="ok", annotated_at=NOW)
     await repo.annotate(queue.queue_id, item.item_id, short, None)
     with pytest.raises(AnnotationStorageFull):
@@ -219,7 +238,7 @@ async def test_a_run_keeps_the_annotations_read_from_its_queue(repo):
     queue = await _queue(repo)
     items = {}
     for session_id, trace_id in (("kept", "t1"), ("other", "t9"), ("unlabelled", "t3")):
-        items[session_id] = await repo.add_item(_item(queue, session_id, trace_id), _document(session_id))
+        items[session_id] = await _add(repo, _item(queue, session_id, trace_id), _document(session_id))
     for session_id in ("kept", "other"):
         await repo.annotate(
             queue.queue_id,
@@ -256,7 +275,7 @@ async def test_deleting_the_queue_during_upload_verification_keeps_all_labels(re
     ids, paths = [], []
     for session in ("a", "b"):
         document = _document(session)
-        item = await repo.add_item(_item(queue, session), document)
+        item = await _add(repo, _item(queue, session), document)
         await repo.annotate(queue.queue_id, item.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
         path = tmp_path / session
         path.write_bytes(document)
@@ -279,9 +298,9 @@ async def test_deleting_the_queue_during_upload_verification_keeps_all_labels(re
 
 async def test_one_trace_is_queued_once(repo):
     queue = await _queue(repo)
-    await repo.add_item(_item(queue, "s", "t1"), _document())
+    await _add(repo, _item(queue, "s", "t1"), _document())
     with pytest.raises(CaptureConflict):
-        await repo.add_item(_item(queue, "renamed", "t1"), _document())
+        await _add(repo, _item(queue, "renamed", "t1"), _document())
     assert [i.session_id for i in await repo.list_items(queue.queue_id, limit=10)] == ["s"]
 
 
@@ -296,20 +315,20 @@ async def test_a_run_result_can_hold_labels_of_several_sessions(repo):
 
 async def test_shared_capture_lives_until_last_reference(repo):
     a, b, c = [await _queue(repo) for _ in range(3)]
-    left, right = await asyncio.gather(*(repo.add_item(_item(q), _document()) for q in (a, b)))
-    changed = await repo.add_item(_item(c), _document("changed"))
+    left, right = await asyncio.gather(*(_add(repo, _item(q), _document()) for q in (a, b)))
+    changed = await _add(repo, _item(c), _document("changed"))
     assert left.item_id != right.item_id
     if isinstance(repo, MemoryAnnotationRepository):
         assert len(repo._captures) == 2
     else:
-        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session") == 2
-        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session_event") == 2
+        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session_capture") == 2
+        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session_event") == 0
+        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session") == 0
         rows = await repo._pool.fetch(f"""
-            SELECT item_id, session_uuid FROM {SCHEMA}.annotation_queue_item
-            JOIN {SCHEMA}.session USING (session_uuid)
-            JOIN {SCHEMA}.session_event USING (session_uuid)
+            SELECT item_id, capture_id FROM {SCHEMA}.annotation_queue_item
+            JOIN {SCHEMA}.session_capture USING (capture_id)
         """)
-        versions = {row["item_id"]: row["session_uuid"] for row in rows}
+        versions = {row["item_id"]: row["capture_id"] for row in rows}
         assert versions[left.item_id] == versions[right.item_id] != versions[changed.item_id]
     await repo.delete_queue(a.queue_id)
     assert await repo.get_capture(b.queue_id, right.item_id) == ("{}", _document())
@@ -320,11 +339,11 @@ async def test_shared_capture_lives_until_last_reference(repo):
         assert not repo._captures
         assert repo._held == 0
     else:
-        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session") == 0
+        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session_capture") == 0
         assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session_event") == 0
 
 
-async def test_event_replay_retains_order_resources_scopes_and_log_only_groups(repo):
+async def test_capture_retains_order_resources_scopes_and_log_only_groups(repo):
     queue = await _queue(repo)
     doc = {
         "resourceSpans": [
@@ -336,26 +355,26 @@ async def test_event_replay_retains_order_resources_scopes_and_log_only_groups(r
         ],
         "resourceLogs": [{"scopeLogs": [{"logRecords": [{"body": "a\x00b"}, {"body": "after"}]}]}],
     }
-    item = await repo.add_item(_item(queue), json.dumps(doc).encode())
+    item = await _add(repo, _item(queue), json.dumps(doc).encode())
     _, stored = await repo.get_capture(queue.queue_id, item.item_id)
     assert stored == json.dumps(doc).encode()
 
 
 async def test_concurrent_last_removals_and_new_membership(repo):
     a, b, c = [await _queue(repo) for _ in range(3)]
-    first = await repo.add_item(_item(a), _document())
-    await repo.add_item(_item(b), _document())
+    first = await _add(repo, _item(a), _document())
+    await _add(repo, _item(b), _document())
     _, _, kept = await asyncio.gather(
         repo.delete_item(a.queue_id, first.item_id),
         repo.delete_queue(b.queue_id),
-        repo.add_item(_item(c), _document()),
+        _add(repo, _item(c), _document()),
     )
     assert await repo.get_capture(c.queue_id, kept.item_id) == ("{}", _document())
     await repo.delete_queue(c.queue_id)
     if isinstance(repo, MemoryAnnotationRepository):
         assert repo._held == 0
     else:
-        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session") == 0
+        assert await repo._pool.fetchval(f"SELECT count(*) FROM {SCHEMA}.session_capture") == 0
 
 
 @pytest.fixture
@@ -364,32 +383,36 @@ async def postgres():
         yield repo
 
 
-async def test_queue_list_keeps_empty_queues_and_pairs_tied_items(postgres):
-    repo = postgres
-    queue = await _queue(repo)
-    empty = await _queue(repo)
+async def test_queue_list_keeps_empty_queues_and_pairs_tied_items(repo):
+    queue = await repo.create_queue(AnnotationQueue(queue_id=UUID(int=2), name="full", created_at=NOW))
+    empty = await repo.create_queue(AnnotationQueue(queue_id=UUID(int=1), name="empty", created_at=NOW))
     items = [_item(queue, "a", "z"), _item(queue, "b", "y")]
-    for item in items:
+    items.sort(key=lambda item: item.item_id)
+    for item in reversed(items):
         item.created_at = NOW
-        await repo.add_item(item, _document(item.session_id))
-    queues = {q.queue_id: q for q in await repo.list_queues()}
-    assert queues[empty.queue_id] == empty
-    listing = queues[queue.queue_id]
+        await _add(repo, item, _document(item.session_id))
+        await repo.annotate(queue.queue_id, item.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
+    first, listing = await repo.list_queues()
+    assert first == empty
+    assert listing.queue_id == queue.queue_id
     assert list(zip(listing.session_ids, listing.primary_trace_ids, strict=True)) == [
-        (item.session_id, item.primary_trace_id) for item in sorted(items, key=lambda item: item.item_id)
+        (item.session_id, item.primary_trace_id) for item in items
     ]
+    labels = await repo.snapshot_annotations(queue.queue_id, {item.item_id for item in items})
+    assert [label.session_id for label, _ in labels] == listing.session_ids
 
 
-async def test_snapshot_uses_the_saved_export_digest(postgres, monkeypatch):
-    queue = await _queue(postgres)
+async def test_snapshot_uses_the_saved_export_digest(repo, monkeypatch):
+    queue = await _queue(repo)
     compact = json.dumps(json.loads(_document()), separators=(",", ":")).encode()
-    item = await postgres.add_item(_item(queue), compact)
-    await postgres.annotate(queue.queue_id, item.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
-    _, exported = await postgres.get_capture(queue.queue_id, item.item_id)
-    assert exported == _document()
+    item = await _add(repo, _item(queue), compact)
+    await repo.annotate(queue.queue_id, item.item_id, Annotation(label="looks_correct", annotated_at=NOW), None)
+    _, exported = await repo.get_capture(queue.queue_id, item.item_id)
+    assert exported == compact
     with monkeypatch.context() as patch:
-        patch.delattr(postgres.__class__, "_session_events")
-        labels = await postgres.snapshot_annotations(queue.queue_id, {item.item_id})
+        patch.delattr(repo.__class__, "get_capture")
+        patch.delattr(gzip, "decompress")
+        labels = await repo.snapshot_annotations(queue.queue_id, {item.item_id})
     assert labels[0][1] == hashlib.sha256(exported).digest()
 
 
@@ -397,10 +420,10 @@ async def test_retained_session_requires_a_document_digest(postgres):
     import asyncpg
 
     queue = await _queue(postgres)
-    await postgres.add_item(_item(queue), _document())
-    with pytest.raises(asyncpg.CheckViolationError) as exc:
-        await postgres._pool.execute(f"UPDATE {SCHEMA}.session SET document_digest = NULL")
-    assert exc.value.constraint_name == "session_capture_complete"
+    await _add(postgres, _item(queue), _document())
+    with pytest.raises(asyncpg.NotNullViolationError) as exc:
+        await postgres._pool.execute(f"UPDATE {SCHEMA}.session_capture SET document_digest = NULL")
+    assert exc.value.column_name == "document_digest"
 
 
 async def test_downgrade_refuses_new_queue_without_marking_schema_dirty(postgres):
@@ -434,10 +457,19 @@ async def test_live_updates_cannot_replace_a_retained_session(postgres):
     sessions = PostgresSessionRepository(postgres._pool, SCHEMA)
     await sessions.upsert(TraceSession(session_id="demo", trace_id="before", eval_set_id=None))
     queue = await _queue(postgres)
-    item = await postgres.add_item(_item(queue, "demo"), _document())
+    item = await _add(postgres, _item(queue, "demo"), _document())
     await sessions.upsert(TraceSession(session_id="demo", trace_id="after", eval_set_id=None))
     assert (await sessions.get("demo")).trace_id == "after"
     assert [s.trace_id for s in await sessions.list_all()] == ["after"]
     await sessions.delete("demo")
     assert await sessions.get("demo") is None
     assert await postgres.get_capture(queue.queue_id, item.item_id) == ("{}", _document())
+
+
+async def test_add_item_rejects_an_initial_annotation(repo):
+    queue = await _queue(repo)
+    item = _item(queue)
+    item.annotation = Annotation(label="looks_correct", annotated_at=NOW)
+    with pytest.raises(ValueError, match="unannotated"):
+        await _add(repo, item, _document())
+    assert await repo.list_items(queue.queue_id, limit=1) == []

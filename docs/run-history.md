@@ -99,9 +99,9 @@ Run detail is an *evaluation record*, not a full trace record. It faithfully sho
 
 Adding a completed session to a queue retains its summary and trace, including any recorded prompts, responses and tool arguments. Queues that reference the same version share that data and keep independent labels. The server rebuilds the conversation from the saved spans and logs when you open it. Deleting the last queue item that references a version removes its saved trace. In-memory queues disappear on restart.
 
-**Postgres upgrade from 0.20.1.** Back up the database and stop older writers before migration 000003. Allow a maintenance window for rewriting the session and event tables. The migration gives existing sessions internal UUIDs and reconnects their events while preserving public session names, runs and results. Older writers depend on unique session names and cannot run alongside this schema. Verify the migration before resuming traffic.
+**Postgres upgrade from 0.20.1.** Back up the database before migration 000003. It creates the queue, capture and run annotation tables without rewriting existing sessions or events.
 
-Migration 000003 also adds two fingerprints to the session table. The capture fingerprint identifies a saved version, including its summary. The document fingerprint matches the exported trace to the file used for scoring.
+Each queue item references a saved version by `capture_id`. The `session_capture` table stores the summary, exported trace and two fingerprints. The capture fingerprint identifies a saved version, including its summary. The document fingerprint matches the exported trace to the file used for scoring.
 
 **Downgrade to 000002.** The database must contain no queues (even empty ones), no retained versions and no saved run annotations. Restore the backup if you need to revert after creating annotation data, accounting for any writes since the backup.
 
@@ -134,6 +134,7 @@ All REST endpoints return `503` (with a hint pointing at `AGENTEVALS_STORAGE_BAC
 | `GET /api/runs` | List runs, newest first. Filter with `status`, `limit` (1-1000), and `before` (a `created_at` cursor for pagination) |
 | `GET /api/runs/{run_id}` | Fetch a single run (spec + summary) |
 | `GET /api/runs/{run_id}/results` | List the per (eval case, evaluator) result rows for a run |
+| `GET /api/runs/{run_id}/annotations` | List the annotations saved with the scored results |
 | `POST /api/runs` | Submit a run for asynchronous execution by the in-process worker; idempotent on `run_id` |
 | `POST /api/runs/{run_id}/cancel` | Request cancellation of a queued or running run (idempotent) |
 
