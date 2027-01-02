@@ -12,11 +12,12 @@ Accepted shapes:
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 from ..otel.decode import DecodeResult, decode_bare_spans_json, decode_json_document, is_otlp_document
-from ..otel.model import Trace, build_traces, load_json
+from ..otel.model import Trace, build_traces
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ def decode_otlp_text(content: str) -> DecodeResult:
     if not content:
         return DecodeResult()
     try:
-        data = load_json(content)
+        data = json.loads(content)
     except ValueError:
         data = _NOT_JSON
     except RecursionError as exc:
@@ -55,7 +56,7 @@ def decode_otlp_text(content: str) -> DecodeResult:
         if not line:
             continue
         try:
-            obj = load_json(line)
+            obj = json.loads(line)
         except (ValueError, RecursionError) as exc:
             raise ValueError(f"line {number}: invalid JSON") from exc
         if is_otlp_document(obj):

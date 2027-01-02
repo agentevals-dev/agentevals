@@ -9,13 +9,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from ..otel.decode import decode_bare_spans_json, decode_json_document, is_otlp_document
-from ..otel.model import LogRecord, Trace, build_traces, load_json
+from ..otel.model import LogRecord, Trace, build_traces
 from .jaeger import JaegerJsonLoader, decode_jaeger_document
 from .otlp import OtlpJsonLoader, decode_otlp_text
 
@@ -58,11 +59,11 @@ def _classify(content: str) -> tuple[str | None, object]:
     if not text:
         return None, _UNPARSED
     try:
-        data = load_json(text)
+        data = json.loads(text)
     except (ValueError, RecursionError):
         first = text.split("\n", 1)[0].strip()
         try:
-            head = load_json(first)
+            head = json.loads(first)
         except (ValueError, RecursionError):
             return None, _UNPARSED
         ok = isinstance(head, dict) and (is_otlp_document(head) or _looks_like_span(head))

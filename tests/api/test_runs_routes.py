@@ -267,3 +267,9 @@ class TestSecretsStayOutOfResponses:
             r = client.post("/api/runs", json=payload)
         assert r.status_code == 422
         assert "trace_id" in r.json()["detail"]
+
+
+def test_invalid_requests_with_a_lone_surrogate_answer_422():
+    content = json.dumps({"runId": "\ud83d"})
+    response = TestClient(create_app()).post("/api/runs", content=content, headers={"Content-Type": "application/json"})
+    assert response.status_code == 422

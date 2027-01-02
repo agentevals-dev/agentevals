@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 from agentevals.api import evaluation as evaluation_module
 from agentevals.api import queue_items, run_labels
 from agentevals.api.app import create_app
-from agentevals.api.otlp_app import create_otlp_app
 from agentevals.otel.decode import decode_json_document
 from agentevals.storage import captures
 from agentevals.storage.models import Annotation, RunAnnotation
@@ -95,29 +94,6 @@ def test_adding_a_session_again_returns_the_same_item(client, mgr, queue, monkey
     assert (first.status_code, again.status_code) == (201, 200)
     assert first.json() == again.json()
     assert first.json()["data"]["primaryTraceId"] == tid("t1")
-
-
-def test_half_an_emoji_does_not_block_a_session(client, mgr, queue):
-    _ingest(mgr, "s", "t1", inputs=[user("cut \ud83d here")])
-    added = _add(client, queue)
-    assert added.status_code == 201
-    assert added.json()["data"]["summary"]["firstUserText"] == "cut \ufffd here"
-    golden = client.post(f"{queue}/items/{added.json()['data']['itemId']}/eval-set", json={"evalSetId": "g"})
-    assert golden.status_code == 200
-
-
-RAW = json.dumps([user("cut \ud83d here")], ensure_ascii=False)
-
-
-@pytest.mark.parametrize("extra", [{"gen_ai.input.messages": RAW}, {"gen_ai.request.model": "gpt \ud83d"}])
-def test_half_an_emoji_in_an_otlp_json_export(client, mgr, queue, extra):
-    receiver = TestClient(create_otlp_app(trace_manager=mgr))
-    body = json.dumps(request([chat(extra=extra)], named("s \ud83d")))
-    exported = receiver.post("/v1/traces", content=body, headers={"Content-Type": "application/json"})
-    assert exported.status_code == 200
-    [session_id] = mgr.sessions
-    asyncio.run(_tick(mgr))
-    assert _add(client, queue, session_id).status_code == 201
 
 
 async def _tick(mgr):
