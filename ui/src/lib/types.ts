@@ -564,7 +564,8 @@ export interface RunAnnotation extends Annotation {
 // The queue items whose labels the next evaluation reads and keeps.
 export interface AnnotationSource {
   queueId: string;
-  itemIds: string[];
+  // In trace file order, so the UI can show session names without putting them in filenames.
+  items: Pick<AnnotationQueueItem, 'itemId' | 'sessionId' | 'primaryTraceId'>[];
 }
 
 export interface AnnotationQueueItem {

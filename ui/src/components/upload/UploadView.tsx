@@ -188,6 +188,10 @@ export const UploadView: React.FC = () => {
   const [evalSetDrawerOpen, setEvalSetDrawerOpen] = useState(false);
   const [traceEditorIndex, setTraceEditorIndex] = useState<number | null>(null);
 
+  const sessions = state.annotationSource?.items;
+  const reference = sessions?.find(item => item.primaryTraceId === state.goldenTraceId);
+  const count = state.traceFiles.length - (reference ? 1 : 0);
+
   const canRunEvaluation =
     state.traceFiles.length > 0 &&
     state.selectedEvaluatorNames.length > 0 &&
@@ -359,7 +363,9 @@ export const UploadView: React.FC = () => {
                     fontWeight: 600,
                     marginBottom: '6px'
                   }}>
-                    {state.traceFiles.length} file(s) selected:
+                    {sessions
+                      ? `${reference ? '1 reference · ' : ''}${count} session${count === 1 ? '' : 's'} to evaluate`
+                      : `${state.traceFiles.length} file(s) selected:`}
                   </div>
                   {state.traceFiles.map((file, idx) => (
                     <div
@@ -382,7 +388,10 @@ export const UploadView: React.FC = () => {
                       onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-elevated)'; }}
                       onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--bg-surface)'; }}
                     >
-                      {file.name}
+                      <span style={{ overflowWrap: 'anywhere' }}>
+                        {reference && sessions?.[idx] === reference && <strong>Reference · </strong>}
+                        {sessions?.[idx]?.sessionId ?? file.name}
+                      </span>
                       <Pencil size={10} style={{ opacity: 0.4, flexShrink: 0 }} />
                     </div>
                   ))}
@@ -459,7 +468,7 @@ export const UploadView: React.FC = () => {
                     onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-elevated)'; }}
                     onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--bg-surface)'; }}
                   >
-                    {state.evalSetFile.name}
+                    <span style={{ overflowWrap: 'anywhere' }}>{reference?.sessionId ?? state.evalSetFile.name}</span>
                     <Pencil size={10} style={{ opacity: 0.4, flexShrink: 0 }} />
                   </div>
                 </div>

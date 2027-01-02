@@ -12,6 +12,8 @@ interface AnnotationTableProps {
   items: AnnotationQueueItem[];
   onSelectItem: (itemId: string) => void;
   selectedGoldenId: string | null;
+  selectedIds: string[];
+  onSelectSessions: (ids: string[]) => void;
   onSelectGolden: (itemId: string) => void;
   onRemoveItem: (itemId: string) => Promise<void>;
 }
@@ -112,6 +114,8 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
   items,
   onSelectItem,
   selectedGoldenId,
+  selectedIds,
+  onSelectSessions,
   onSelectGolden,
   onRemoveItem,
 }) => {
@@ -304,6 +308,18 @@ export const AnnotationTable: React.FC<AnnotationTableProps> = ({
         columns={columns}
         dataSource={items}
         rowKey="itemId"
+        rowSelection={selectedGoldenId ? {
+          columnTitle: checkbox => <span>Evaluate {checkbox}</span>,
+          columnWidth: 110,
+          renderCell: (_, item, __, checkbox) => item.itemId === selectedGoldenId ? '—' : checkbox,
+          selectedRowKeys: selectedIds,
+          getTitleCheckboxProps: () => ({ 'aria-label': 'Select all sessions to evaluate' }),
+          getCheckboxProps: item => ({
+            disabled: item.itemId === selectedGoldenId || turnCount(item) === 0,
+            'aria-label': `Evaluate ${item.sessionId}`,
+          }),
+          onChange: keys => onSelectSessions(keys.map(String)),
+        } : undefined}
         pagination={false}
         scroll={{ x: 'max-content' }}
         expandable={{

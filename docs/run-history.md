@@ -113,7 +113,9 @@ When you score a queue, the server reads its annotations at the start of the eva
 
 If the server cannot read or save the annotations, scoring continues. The dashboard and the saved run show a warning. If saving annotations fails, the dashboard still shows the labels it read, but Run History has no copy. An unlabelled queue produces no warning.
 
-Editing a trace in the browser shows a warning and disconnects the entire evaluation from the queue. If an API client keeps the queue link, only byte-for-byte matches can carry labels. The server warns when a labelled file changed or is missing. If a trace ID appears more than once, the server skips all queue labels and warns because it cannot safely distinguish the copies.
+Editing one trace in the browser keeps the queue linked. Only scored traces that match their saved files byte for byte can carry labels. The server warns when a requested label cannot be matched because a file changed or is missing. If a trace ID appears more than once, the server skips all queue labels and warns because it cannot safely distinguish the copies.
+
+Replacing the entire list of trace files disconnects the evaluation from the queue. Neither operation changes the original queue or its labels.
 
 ## Agent identity and grouping
 

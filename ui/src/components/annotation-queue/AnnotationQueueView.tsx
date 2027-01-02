@@ -28,11 +28,21 @@ const MAX_EVALUATED_SESSIONS = 999;
 export function AnnotationQueueView() {
   const { state, actions } = useTraceContext();
   const { annotationQueues, currentAnnotationQueueId, queuesLoaded, queuesError } = state;
+  const localDevelopmentLink = (
+    <div style={{ marginTop: '12px' }}>
+      <button
+        type="button"
+        onClick={() => actions.setCurrentView('streaming')}
+        style={{ background: 'none', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer', fontSize: '14px' }}
+      >
+        Go to Local Development →
+      </button>
+    </div>
+  );
   const reloadQueues = actions.refreshAnnotationQueues;
 
   // The item as it was when opened, so its editor and draft outlive a refresh that drops it.
   const [openedItem, setOpenedItem] = useState<AnnotationQueueItem | null>(null);
-  const [selectedGoldenId, setSelectedGoldenId] = useState<string | null>(null);
   const [newQueueName, setNewQueueName] = useState('');
   const [showNewQueueInput, setShowNewQueueInput] = useState(false);
 
@@ -40,6 +50,13 @@ export function AnnotationQueueView() {
     || annotationQueues[0]
     || null;
   const queueId = currentQueue?.queueId;
+  const prepared = state.restoreQueueSelection && state.annotationSource?.queueId === queueId ? state.annotationSource : null;
+  // Local choices override the last prepared selection until the user switches queues.
+  const [selection, setSelection] = useState<{ referenceId: string | null; ids: Set<string> }>();
+  const { referenceId, ids: selectedIds } = selection ?? {
+    referenceId: prepared?.items.find(item => item.primaryTraceId === state.goldenTraceId)?.itemId,
+    ids: new Set(prepared?.items.map(item => item.itemId)),
+  };
   const membership = currentQueue?.sessionIds.join('\n');
   const { current, reload: reloadItems, replaceItem, removeItem } = useQueueItems(queueId, membership);
   const items = current?.items ?? [];
@@ -48,10 +65,11 @@ export function AnnotationQueueView() {
   // The draft stays with its own queue, also when that queue was deleted and another one shows.
   const selectedRemoved = !!openedItem
     && (openedItem.queueId !== queueId || (!listedItem && !!current && !current.error));
-  const goldenItem = items.find(item => item.itemId === selectedGoldenId) ?? null;
+  const goldenItem = items.find(item => item.itemId === referenceId) ?? null;
 
   const { isPreparingEvaluation, startPreparation, cancelPreparation } = useEvaluationPreparation(goldenItem?.itemId);
 
+  const [pendingDeletes, setPendingDeletes] = useState(0);
   const [isCreating, setIsCreating] = useState(false);
   const queueIdRef = useRef(queueId);
   useEffect(() => { queueIdRef.current = queueId; }, [queueId]);
@@ -96,7 +114,7 @@ export function AnnotationQueueView() {
   const selectQueue = (id: string | null) => {
     actions.setCurrentAnnotationQueueId(id);
     setOpenedItem(null);
-    setSelectedGoldenId(null);
+    setSelection(undefined);
   };
 
   // Returns the item the editor now builds on: the saved one, or the newer one after a conflict.
@@ -127,20 +145,6 @@ export function AnnotationQueueView() {
     }
   };
 
-  const handleRemoveItem = async (itemId: string) => {
-    if (!queueId) return;
-    cancelPreparation();
-    try {
-      await deleteQueueItem(queueId, itemId);
-    } catch (error) {
-      message.error(`Failed to remove the session: ${errorText(error)}`);
-      await resync();
-      return;
-    }
-    removeItem(queueId, itemId);
-    await reloadQueues();
-  };
-
   const handleCreateQueue = async () => {
     const name = newQueueName.trim();
     if (!name || isCreating) return;
@@ -164,35 +168,48 @@ export function AnnotationQueueView() {
     }
   };
 
-  const handleDeleteQueue = async () => {
-    const deleting = queueId;
-    if (!deleting) return;
+  const handleDelete = async (target: 'queue' | { itemId: string }) => {
+    if (!queueId) return;
+    cancelPreparation();
+    setPendingDeletes(n => n + 1);
     try {
-      await deleteAnnotationQueue(deleting);
+      if (target === 'queue') {
+        await deleteAnnotationQueue(queueId);
+        // A cancel keeps the editor open; it then says that its queue is gone.
+        if (mountedRef.current && queueIdRef.current === queueId && confirmDiscard()) {
+          dirtyRef.current = false;
+          selectQueue(null);
+        }
+      } else {
+        await deleteQueueItem(queueId, target.itemId);
+        removeItem(queueId, target.itemId);
+      }
+      await reloadQueues();
     } catch (error) {
-      message.error(`Failed to delete the queue: ${errorText(error)}`);
+      const action = target === 'queue' ? 'delete the queue' : 'remove the session';
+      message.error(`Failed to ${action}: ${errorText(error)}`);
       await resync();
-      return;
+    } finally {
+      setPendingDeletes(n => n - 1);
     }
-    // A cancel keeps the editor open; it then says that its queue is gone.
-    if (mountedRef.current && queueIdRef.current === deleting && confirmDiscard()) {
-      dirtyRef.current = false;
-      selectQueue(null);
-    }
-    await reloadQueues();
   };
 
   const completedItems = items.filter(item => (item.summary.totals?.turns ?? 0) > 0);
 
+  const candidates = completedItems.filter(item => item !== goldenItem && selectedIds.has(item.itemId));
+  const canContinue = candidates.length > 0 && !isPreparingEvaluation && pendingDeletes === 0;
+
   const handleContinueToEvaluation = async () => {
-    if (!goldenItem || !queueId) return;
-    if (completedItems.length > MAX_EVALUATED_SESSIONS) {
+    if (!goldenItem || !queueId || !canContinue) return;
+    const evaluationItems = [goldenItem, ...candidates];
+    if (evaluationItems.length > MAX_EVALUATED_SESSIONS) {
       message.error(
-        `An evaluation can include at most ${MAX_EVALUATED_SESSIONS} sessions. This queue has ${completedItems.length}. `
-        + 'Remove sessions or move some to another queue.',
+        `Select at most ${MAX_EVALUATED_SESSIONS - 1} sessions to evaluate against the reference.`,
       );
       return;
     }
+    // An earlier run finishing must not clear the reference during this download.
+    setSelection({ referenceId: goldenItem.itemId, ids: selectedIds });
     const attempt = startPreparation();
 
     try {
@@ -204,7 +221,7 @@ export function AnnotationQueueView() {
         [JSON.stringify(evalSet, null, 2)], `eval_set_${goldenItem.itemId}.json`, { type: 'application/json' },
       );
       // Item ids keep file names short; the saved document carries the session name.
-      const traceFiles = await Promise.all(completedItems.map(async (item) => new File(
+      const traceFiles = await Promise.all(evaluationItems.map(async (item) => new File(
         [await getQueueItemTrace(queueId, item.itemId, attempt.signal)], `trace_${item.itemId}.jsonl`, { type: 'application/json' },
       )));
 
@@ -214,11 +231,15 @@ export function AnnotationQueueView() {
         traceFiles,
         evalSetFile,
         goldenTraceId: goldenItem.primaryTraceId,
-        annotationSource: { queueId, itemIds: completedItems.map(item => item.itemId) },
+        annotationSource: {
+          queueId,
+          items: evaluationItems.map(({ itemId, sessionId, primaryTraceId }) => ({ itemId, sessionId, primaryTraceId })),
+        },
       });
     } catch (error) {
       if (attempt.signal.aborted) return;
       message.error(`Failed to prepare evaluation: ${errorText(error)}`);
+      void resync();
     } finally {
       attempt.finish();
     }
@@ -326,7 +347,7 @@ export function AnnotationQueueView() {
               description="This deletes its saved sessions and annotations for everyone."
               okText="Delete"
               okButtonProps={{ danger: true }}
-              onConfirm={handleDeleteQueue}
+              onConfirm={() => handleDelete('queue')}
             >
               <button
                 style={{
@@ -348,36 +369,36 @@ export function AnnotationQueueView() {
             borderRadius: '12px',
             marginBottom: '20px',
             border: '2px solid rgba(124, 58, 237, 0.2)',
-            display: 'flex',
+            display: 'flex', flexWrap: 'wrap', gap: '12px', overflowWrap: 'anywhere',
             justifyContent: 'space-between',
             alignItems: 'center',
           }}>
             <div>
               <div style={{ fontSize: '12px', fontWeight: 700, color: '#7C3AED', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                {completedItems.length > 1 ? 'Golden Run Selected' : 'EvalSet Selected'}
+                EvalSet for this run
               </div>
               <p style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>
                 {goldenItem.sessionId}
               </p>
               <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0 }}>
                 {completedItems.length > 1
-                  ? `Ready to evaluate ${completedItems.length - 1} session${completedItems.length - 1 !== 1 ? 's' : ''} against this baseline`
-                  : 'Add more sessions to evaluate them against this baseline'}
+                  ? `${candidates.length} of ${completedItems.length - 1} sessions selected for evaluation`
+                  : 'Add another session to evaluate against this reference'}
               </p>
             </div>
 
             {completedItems.length > 1 && (
               <button
                 onClick={handleContinueToEvaluation}
-                disabled={isPreparingEvaluation}
+                disabled={!canContinue}
                 style={{
                   height: '44px', padding: '0 32px', borderRadius: '8px',
-                  background: isPreparingEvaluation ? 'var(--bg-surface)' : 'var(--accent-primary)',
+                  background: canContinue ? 'var(--accent-primary)' : 'var(--bg-surface)',
                   border: isPreparingEvaluation ? '1px solid var(--border-default)' : 'none',
-                  color: isPreparingEvaluation ? 'var(--text-secondary)' : '#fff',
+                  color: canContinue ? '#fff' : 'var(--text-secondary)',
                   fontSize: '15px', fontWeight: 600,
-                  cursor: isPreparingEvaluation ? 'not-allowed' : 'pointer',
-                  opacity: isPreparingEvaluation ? 0.4 : 1,
+                  cursor: canContinue ? 'pointer' : 'not-allowed',
+                  opacity: canContinue ? 1 : 0.6,
                   transition: 'all 0.3s ease',
                   boxShadow: isPreparingEvaluation ? 'none' : '0 0 20px rgba(168, 85, 247, 0.3)',
                   whiteSpace: 'nowrap',
@@ -438,7 +459,7 @@ export function AnnotationQueueView() {
               No annotation queues yet
             </p>
             <p style={{ fontSize: '14px', color: 'var(--text-secondary)', maxWidth: '360px', margin: '0 auto 20px', lineHeight: '1.6' }}>
-              Add sessions from the live view or create a queue above to get started
+              Create a queue or add sessions from Local Development.
             </p>
             <button
               onClick={() => setShowNewQueueInput(true)}
@@ -449,6 +470,7 @@ export function AnnotationQueueView() {
             >
               Create a queue
             </button>
+            {localDevelopmentLink}
           </div>
         ) : (
           <div style={{ height: '100%', overflowY: 'auto', padding: '0 48px 24px' }}>
@@ -469,8 +491,9 @@ export function AnnotationQueueView() {
                   Queue is empty
                 </p>
                 <p style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>
-                  Add sessions from the live view using the "Add to Queue" button
+                  Select "+ Queue" on a completed session in Local Development.
                 </p>
+                {localDevelopmentLink}
               </div>
             ) : (
               <div>
@@ -484,7 +507,9 @@ export function AnnotationQueueView() {
                     {items.length} session{items.length !== 1 ? 's' : ''} · {items.filter(i => i.annotation).length} annotated
                   </span>
                   <span style={{ fontSize: '12px', color: 'var(--text-tertiary)' }}>
-                    Click a row to annotate · Click "Set as EvalSet" to select a golden run
+                    Click a row to annotate · {goldenItem
+                      ? 'Check the conversations to grade'
+                      : 'Choose “Set as EvalSet” to pick a reference, then select sessions'}
                   </span>
                 </div>
 
@@ -492,11 +517,22 @@ export function AnnotationQueueView() {
                   queueId={currentQueue.queueId}
                   items={items}
                   onSelectItem={(itemId) => setOpenedItem(items.find((item) => item.itemId === itemId) ?? null)}
-                  selectedGoldenId={selectedGoldenId}
-                  onSelectGolden={(itemId) => {
-                    setSelectedGoldenId(selectedGoldenId === itemId ? null : itemId);
+                  selectedGoldenId={goldenItem?.itemId ?? null}
+                  selectedIds={candidates.map(item => item.itemId)}
+                  onSelectSessions={(ids) => {
+                    cancelPreparation();
+                    setSelection({ referenceId: goldenItem?.itemId ?? null, ids: new Set(ids) });
                   }}
-                  onRemoveItem={handleRemoveItem}
+                  onSelectGolden={(itemId) => {
+                    cancelPreparation();
+                    setSelection({
+                      referenceId: goldenItem?.itemId === itemId ? null : itemId,
+                      ids: goldenItem
+                        ? new Set([...selectedIds, goldenItem.itemId])
+                        : new Set(completedItems.map(item => item.itemId)),
+                    });
+                  }}
+                  onRemoveItem={itemId => handleDelete({ itemId })}
                 />
               </div>
             )}

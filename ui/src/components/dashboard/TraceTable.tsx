@@ -194,8 +194,9 @@ export const TraceTable: React.FC<TraceTableProps> = ({
       dataIndex: 'agentName',
       key: 'agentName',
       width: 150,
-      render: (name: string | undefined) => {
-        if (!name) {
+      render: (name: string | undefined, record: TraceTableRow) => {
+        if (!name?.trim()) {
+          if (!isEvaluating || record.status !== 'loading') return '—';
           return (
             <div className="loading-cell">
               <Loader2 size={14} className="animate-spin" />

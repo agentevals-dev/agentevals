@@ -43,6 +43,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
     queuesError: null,
     currentAnnotationQueueId: null,
     annotationSource: null,
+    restoreQueueSelection: false,
     builderEvalSet: null,
     builderSelectedTraceIds: [],
   });
@@ -77,7 +78,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
   const loadTraceFiles = useCallback(async (
     files: File[],
     changes: Partial<Pick<TraceState,
-      'evaluationOrigin' | 'evalSetFile' | 'goldenTraceId' | 'annotationSource' | 'currentView'
+      'evaluationOrigin' | 'evalSetFile' | 'goldenTraceId' | 'annotationSource' | 'restoreQueueSelection' | 'currentView'
     >>,
   ) => {
     // Only the newest file set may write its metadata; an older conversion can finish last.
@@ -126,6 +127,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
         await loadTraceFiles(inputs.traceFiles, {
           currentView: 'upload',
           evaluationOrigin: inputs.origin,
+          restoreQueueSelection: inputs.origin === 'annotation-queue',
           evalSetFile: inputs.evalSetFile,
           goldenTraceId: inputs.goldenTraceId,
           annotationSource: inputs.origin === 'annotation-queue' ? inputs.annotationSource : null,
@@ -134,12 +136,9 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
 
       retryMetadata: () => loadTraceFiles(state.traceFiles, {}),
 
-      // Edits keep the selected reference. Only unchanged traces can carry queue labels.
+      // On edits the server checks each trace against its saved queue copy.
       setTraceFiles: (files: File[], change: 'replace' | 'edit') =>
-        loadTraceFiles(files, {
-          annotationSource: null,
-          ...(change === 'replace' && { goldenTraceId: null }),
-        }),
+        loadTraceFiles(files, change === 'replace' ? { annotationSource: null, goldenTraceId: null } : {}),
 
       setEvalSet: (file: File | null, change: 'replace' | 'edit') =>
         setState(prev => ({ ...prev, evalSetFile: file, goldenTraceId: change === 'edit' ? prev.goldenTraceId : null })),
@@ -186,6 +185,7 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
         setState((prev) => ({
           ...prev,
           isEvaluating: true,
+          restoreQueueSelection: !!source,
           progressMessage: '',
           errors: [],
           annotationWarning: null,
@@ -292,6 +292,10 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                 }
 
                 const errors = Array.isArray(result?.errors) ? result.errors : [];
+                // A judge can error on a candidate even when the run has no top-level errors.
+                const evaluationFailed = errors.length > 0 || rawTraceResults.some(tr =>
+                  tr.traceId !== state.goldenTraceId && tr.metricResults?.some(metric => metric.error)
+                );
                 const resultsWithSessionId = rawTraceResults.map(tr => ({
                   ...tr,
                   sessionId: prev.traceMetadata.get(tr.traceId)?.sessionId,
@@ -308,6 +312,8 @@ export const TraceProvider: React.FC<TraceProviderProps> = ({ children }) => {
                   isEvaluating: false,
                   progressMessage: '',
                   annotationWarning,
+                  // Keep the source for reruns, but retire only the selection that finished.
+                  restoreQueueSelection: prev.annotationSource === source ? evaluationFailed : prev.restoreQueueSelection,
                   results: resultsWithSessionId,
                   errors,
                   tableRows: mergedRows,

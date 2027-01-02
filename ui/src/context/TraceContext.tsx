@@ -49,6 +49,7 @@ export interface TraceState {
   queuesError: string | null;
   currentAnnotationQueueId: string | null;
   annotationSource: AnnotationSource | null;
+  restoreQueueSelection: boolean;
 
   // Builder state
   builderEvalSet: EvalSet | null;

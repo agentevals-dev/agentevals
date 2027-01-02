@@ -109,7 +109,10 @@ export async function evaluateTracesStreaming(
   if (goldenTraceId) formData.append('golden_trace_id', goldenTraceId);
   if (annotationSource) {
     formData.append('annotation_queue_id', annotationSource.queueId);
-    formData.append('annotation_item_ids', JSON.stringify(annotationSource.itemIds));
+    const scoredIds = annotationSource.items
+      .filter(item => item.primaryTraceId !== goldenTraceId)
+      .map(item => item.itemId);
+    formData.append('annotation_item_ids', JSON.stringify(scoredIds));
   }
 
   try {
@@ -130,7 +133,7 @@ export async function evaluateTracesStreaming(
     while (true) {
       const { done, value } = await reader.read();
 
-      if (done) break;
+      if (done) throw new Error('The evaluation stream ended before returning a result.');
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');

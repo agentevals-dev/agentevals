@@ -35,10 +35,9 @@ def parse_label_source(queue_id: str | None, item_ids: str | None) -> LabelSourc
     values = json.loads(item_ids)
     if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
         raise ValueError("not a JSON list of strings")
-    ids = [UUID(v) for v in values]
-    if len(set(ids)) > MAX_ITEMS:
+    if len(values) > MAX_ITEMS:
         raise ValueError("too many item ids")
-    return LabelSource(UUID(queue_id), ids)
+    return LabelSource(UUID(queue_id), [UUID(v) for v in values])
 
 
 async def snapshot_labels(

@@ -659,7 +659,8 @@ def test_memory_mode_returns_the_labels_read_at_the_start(client, mgr, queue):
     assert [a["comment"] for a in only_s["annotations"]] == ["s"]
     assert "annotations" not in evaluate() or evaluate()["annotations"] is None
     too_many = json.dumps([str(uuid4()) for _ in range(1001)])
-    for bad in ('["nope"]', "[123]", '{"a": 1}', "not json", too_many):
+    repeated = json.dumps([items["s"]] * 1001)
+    for bad in ('["nope"]', "[123]", '{"a": 1}', "not json", too_many, repeated):
         assert "error" in evaluate(annotation_queue_id=queue_id, annotation_item_ids=bad), bad
 
     unchanged = traces[0]

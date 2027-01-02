@@ -1,16 +1,17 @@
 import React, { useRef, useState } from 'react';
 import { css } from '@emotion/react';
-import { Radio, Play, FileJson, Bug, History } from 'lucide-react';
+import { Radio, ClipboardList, Play, FileJson, Bug, History } from 'lucide-react';
 import { useTraceContext } from '../../context/TraceContext';
 import type { ViewType } from '../../lib/types';
 import { BugReportModal } from '../bug-report/BugReportModal';
 import { loadBugReport } from '../../api/client';
 
-type SidebarSection = 'streaming' | 'offline' | 'builder' | 'runs';
+type SidebarSection = 'streaming' | 'annotation-queue' | 'offline' | 'builder' | 'runs';
 
 function getActiveSection(currentView: ViewType): SidebarSection | null {
   switch (currentView) {
     case 'streaming': return 'streaming';
+    case 'annotation-queue': return 'annotation-queue';
     case 'upload':
     case 'dashboard':
     case 'inspector':
@@ -58,6 +59,17 @@ export const Sidebar: React.FC = () => {
           >
             <Radio size={18} />
             Local Development
+          </button>
+
+          <button
+            css={[navItemStyle, activeSection === 'annotation-queue' && activeItemStyle]}
+            aria-current={activeSection === 'annotation-queue' ? 'page' : undefined}
+            onClick={() => {
+              if (activeSection !== 'annotation-queue') actions.setCurrentView('annotation-queue');
+            }}
+          >
+            <ClipboardList size={18} />
+            Annotation Queues
           </button>
 
           <button
