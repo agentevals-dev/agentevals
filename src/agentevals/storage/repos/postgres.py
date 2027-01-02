@@ -48,7 +48,7 @@ def _row_to_session(row: "asyncpg.Record") -> "TraceSession":
         started_at=row["started_at"],
         is_complete=row["is_complete"],
         completed_at=row["completed_at"],
-        metadata=json.loads(row["metadata"]) if isinstance(row["metadata"], str) else dict(row["metadata"]),
+        metadata=dict(row["metadata"]) if row["metadata"] else {},
         source=row["source"],
         has_root_span=row["has_root_span"],
         trace_ids=set(row["trace_ids"] or []),

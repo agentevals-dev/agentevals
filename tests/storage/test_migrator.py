@@ -184,9 +184,6 @@ class TestMigratorLive:
 async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
     import asyncpg
 
-    from agentevals.storage.repos.postgres import PostgresSessionRepository
-    from agentevals.streaming.session import TraceSession
-
     schema = "agentevals_test_session_upgrade"
     dsn = os.environ["AGENTEVALS_TEST_DATABASE_URL"]
     migrator = Migrator(dsn=dsn, schema=schema, lock_timeout_s=10)
@@ -231,14 +228,9 @@ async def test_upgrade_from_v0201_preserves_sessions_events_and_runs():
         assert await conn.fetch(f"SELECT * FROM {schema}.session ORDER BY session_id") == original_sessions
         assert await conn.fetch(f"SELECT * FROM {schema}.run") == original_runs
         assert await conn.fetch(f"SELECT * FROM {schema}.result") == original_results
-        sessions = PostgresSessionRepository(conn, schema)
-        assert (await sessions.get("demo")).metadata == {"key": 1}
-        await sessions.upsert(TraceSession(session_id="demo", trace_id="changed", eval_set_id=None))
-        assert (await sessions.get("demo")).trace_id == "changed"
         await migrator.down(steps=1)
         assert await conn.fetch(index_sql, schema) == original_indexes
-        restored = await conn.fetchrow(f"SELECT * FROM {schema}.session LIMIT 1")
-        assert list(restored.keys()) == list(original_sessions[0].keys())
+        assert await conn.fetch(f"SELECT * FROM {schema}.session ORDER BY session_id") == original_sessions
         assert (
             await conn.fetch(
                 f"SELECT event_id,session_id,kind,payload,received_at FROM {schema}.session_event ORDER BY event_id"

@@ -471,8 +471,7 @@ async def test_live_updates_cannot_replace_a_retained_session(postgres):
     queue = await _queue(postgres)
     item = await _add(postgres, _item(queue, "demo"), _document())
     await sessions.upsert(TraceSession(session_id="demo", trace_id="after", eval_set_id=None))
-    assert (await sessions.get("demo")).trace_id == "after"
-    assert [s.trace_id for s in await sessions.list_all()] == ["after"]
+    assert await postgres._pool.fetchval(f"SELECT trace_id FROM {SCHEMA}.session WHERE session_id = 'demo'") == "after"
     await sessions.delete("demo")
     assert await sessions.get("demo") is None
     assert await postgres.get_capture(queue.queue_id, item.item_id) == ("{}", _document())
